@@ -28,12 +28,23 @@ app = FastAPI(
     version="1.1.0"
 )
 
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://agri-smart-hazel-ten.vercel.app",
+)
+configured_cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if "*" in configured_cors_origins:
+    raise ValueError("CORS_ORIGINS must contain explicit origins, not a wildcard.")
+ALLOWED_CORS_ORIGINS = list(dict.fromkeys(configured_cors_origins or DEFAULT_CORS_ORIGINS))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
-    ],
+    allow_origins=ALLOWED_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
