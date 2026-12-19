@@ -1,0 +1,224 @@
+"""Open-Meteo access with bounded in-memory caching and no location persistence."""
+from datetime import datetime, timezone
+from threading import Lock
+from time import monotonic, sleep
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+import json
+
+
+WEATHER_TTL_SECONDS = 15 * 60
+WEATHER_STALE_SECONDS = 6 * 60 * 60
+GEOCODE_TTL_SECONDS = 24 * 60 * 60
+_cache = {}
+_cache_lock = Lock()
+_reverse_lock = Lock()
+_last_reverse_call = 0.0
+
+
+class WeatherProviderError(Exception):
+    pass
+
+
+def _request_json(url, timeout=8):
+    request = Request(url, headers={"User-Agent": "AgriSmart/1.0 weather-advisory"})
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            if response.status != 200:
+                raise WeatherProviderError("Weather provider returned an unsuccessful response.")
+            data = json.loads(response.read().decode("utf-8"))
+            if not isinstance(data, dict):
+                raise WeatherProviderError("Weather provider returned an invalid response.")
+            return data
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
+        raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
+
+
+def search_locations(query):
+    query = query.strip()
+    if len(query) < 2:
+        return []
+    key = ("geocode", query.casefold())
+    now = monotonic()
+    with _cache_lock:
+        item = _cache.get(key)
+        if item and now - item[0] < GEOCODE_TTL_SECONDS:
+            return item[1]
+    params = urlencode({"name": query, "count": 5, "language": "en", "format": "json"})
+    data = _request_json(f"https://geocoding-api.open-meteo.com/v1/search?{params}")
+    entries = data.get("results", [])
+    if not isinstance(entries, list):
+        raise WeatherProviderError("Location provider returned an invalid response.")
+    locations = [
+        {
+            "name": entry.get("name", "Unknown location"),
+            "admin1": entry.get("admin1"),
+            "country": entry.get("country"),
+            "latitude": entry.get("latitude"),
+            "longitude": entry.get("longitude"),
+            "timezone": entry.get("timezone"),
+            "source": "Open-Meteo",
+        }
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("latitude"), (int, float)) and isinstance(entry.get("longitude"), (int, float))
+    ]
+    with _cache_lock:
+        _cache[key] = (now, locations)
+    return locations
+
+
+def reverse_geocode(latitude, longitude):
+    """Best-effort OSM reverse lookup; failures leave coordinates as the location label."""
+    global _last_reverse_call
+    key = ("reverse", round(float(latitude), 2), round(float(longitude), 2))
+    now = monotonic()
+    with _cache_lock:
+        item = _cache.get(key)
+        if item and now - item[0] < GEOCODE_TTL_SECONDS:
+            return {**item[1], "latitude": latitude, "longitude": longitude}
+    try:
+        with _reverse_lock:
+            wait_for = 1.05 - (monotonic() - _last_reverse_call)
+            if wait_for > 0:
+                sleep(wait_for)
+            _last_reverse_call = monotonic()
+            params = urlencode({"format": "jsonv2", "lat": latitude, "lon": longitude, "zoom": 10, "addressdetails": 1})
+            data = _request_json(f"https://nominatim.openstreetmap.org/reverse?{params}")
+        address = data.get("address", {})
+        if not isinstance(address, dict):
+            address = {}
+        name = next((address.get(part) for part in ("city", "town", "village", "municipality", "county", "state") if address.get(part)), None)
+        result = {"name": name, "admin1": address.get("state"), "country": address.get("country"), "source": "OpenStreetMap" if name else "coordinates"}
+    except WeatherProviderError:
+        result = {"name": None, "admin1": None, "country": None, "source": "coordinates"}
+    with _cache_lock:
+        _cache[key] = (monotonic(), result)
+    return {**result, "latitude": latitude, "longitude": longitude}
+
+
+def _weather_url(latitude, longitude):
+    params = urlencode({
+        "latitude": latitude,
+        "longitude": longitude,
+        "current": "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m,wind_direction_10m",
+        "hourly": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,precipitation,rain,weather_code,wind_speed_10m,wind_direction_10m",
+        "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,weather_code,sunrise,sunset",
+        "forecast_days": 7,
+        "timezone": "auto",
+    })
+    return f"https://api.open-meteo.com/v1/forecast?{params}"
+
+
+def get_weather(latitude, longitude):
+    # Open-Meteo forecast grid is regional; key the temporary cache to a coarse
+    # ~1 km cell and return only rounded coordinates from cached metadata.
+    key = ("weather", round(float(latitude), 2), round(float(longitude), 2))
+    now = monotonic()
+    with _cache_lock:
+        item = _cache.get(key)
+        if item and now - item[0] < WEATHER_TTL_SECONDS:
+            return {**item[1], "cache": "fresh"}
+        stale = item if item and now - item[0] < WEATHER_STALE_SECONDS else None
+    try:
+        data = _request_json(_weather_url(latitude, longitude))
+        current = data.get("current")
+        hourly = data.get("hourly")
+        daily = data.get("daily")
+        if (
+            not isinstance(current, dict)
+            or not isinstance(hourly, dict)
+            or not isinstance(daily, dict)
+            or not isinstance(hourly.get("time"), list)
+            or not isinstance(daily.get("time"), list)
+            or not isinstance(daily.get("temperature_2m_max"), list)
+            or not isinstance(daily.get("temperature_2m_min"), list)
+        ):
+            raise WeatherProviderError("Weather provider returned incomplete weather data.")
+        result = {
+            "latitude": round(float(data.get("latitude", latitude)), 2),
+            "longitude": round(float(data.get("longitude", longitude)), 2),
+            "timezone": data.get("timezone"),
+            "current": current,
+            "hourly": hourly,
+            "daily": daily,
+            "units": {"current": data.get("current_units", {}), "hourly": data.get("hourly_units", {}), "daily": data.get("daily_units", {})},
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "source": "Open-Meteo",
+            "cache": "live",
+        }
+        with _cache_lock:
+            _cache[key] = (monotonic(), result)
+        return result
+    except WeatherProviderError:
+        if stale:
+            return {**stale[1], "cache": "stale"}
+        raise
+
+
+def build_weather_advisory(weather, crop=None, growth_stage=None, soil_moisture=None, soil_ph=None):
+    current = weather["current"]
+    daily = weather["daily"]
+    hourly = weather.get("hourly", {})
+    highs = daily.get("temperature_2m_max", [])
+    rain_chances = daily.get("precipitation_probability_max", [])
+    rain_mm = daily.get("precipitation_sum", [])
+    winds = daily.get("wind_speed_10m_max", [])
+    alerts = []
+    tips = []
+
+    if current.get("temperature_2m") is not None and current["temperature_2m"] >= 35:
+        alerts.append({"level": "watch", "topic": "Heat stress", "message": "Hot conditions are present. Check the crop and root-zone moisture more often, especially during sensitive growth stages."})
+    elif highs and max(highs) >= 35:
+        alerts.append({"level": "watch", "topic": "Heat ahead", "message": "A forecast day reaches 35°C or more. Monitor for heat stress and follow locally validated crop guidance."})
+
+    if rain_chances and max((value or 0) for value in rain_chances) >= 60:
+        alerts.append({"level": "info", "topic": "Rain planning", "message": "Rain is likely on at least one forecast day. Recheck field access and planned irrigation before work."})
+    if rain_mm and max((value or 0) for value in rain_mm) >= 10:
+        alerts.append({"level": "info", "topic": "Heavy rain window", "message": "At least 10 mm precipitation is forecast on a day. Consider delaying surface fertilizer applications until after heavy rain, following local recommendations."})
+    if winds and max(winds) >= 30:
+        alerts.append({"level": "watch", "topic": "Strong wind", "message": "Wind may exceed 30 km/h. Secure light structures and avoid spray or other wind-sensitive operations during strong gusts."})
+
+    humid = hourly.get("relative_humidity_2m", [])
+    rain_probability = hourly.get("precipitation_probability", [])
+    weather_codes = hourly.get("weather_code", [])
+    wet_hours = sum(1 for index, humidity in enumerate(humid[:24]) if humidity is not None and humidity >= 85 and (index < len(rain_probability) and (rain_probability[index] or 0) >= 40 or index < len(weather_codes) and weather_codes[index] in {51, 53, 55, 61, 63, 65, 80, 81, 82}))
+    if wet_hours >= 4:
+        alerts.append({"level": "info", "topic": "Disease-favorable weather", "message": "Several upcoming hours are humid and/or wet, which can favor some crop diseases. Scout plants for symptoms; this is a weather risk indicator, not a diagnosis."})
+
+    if soil_moisture is not None and soil_moisture < 25 and (not rain_chances or max((value or 0) for value in rain_chances) < 40):
+        tips.append("Reported soil moisture is low and forecast rain chance is limited. Check root-zone moisture before deciding whether to irrigate.")
+    elif rain_mm and sum((value or 0) for value in rain_mm[:2]) >= 10:
+        tips.append("Rain is forecast soon. Reassess irrigation plans against actual field moisture and local drainage conditions.")
+    else:
+        tips.append("Use the forecast alongside a field check; weather data alone cannot confirm root-zone moisture.")
+
+    if not any(alert["topic"] in {"Rain planning", "Heavy rain window"} for alert in alerts):
+        tips.append("For fertilizer timing, avoid applying before heavy rain unless local crop guidance recommends otherwise; follow the product label.")
+    if crop:
+        context = f" Weather context is for {crop}"
+        if growth_stage:
+            context += f" at {growth_stage} stage"
+        context += ". Compare conditions with locally validated crop and stage guidance."
+        tips.append(context)
+
+    # Broad stress screening only; thresholds are not a crop-specific suitability model.
+    suitability = {
+        "crop": crop,
+        "growth_stage": growth_stage,
+        "assessment": "Weather stress screening only",
+        "heat_days_35c_or_more": sum(1 for value in highs if value is not None and value >= 35),
+        "cold_nights_below_5c": sum(1 for value in daily.get("temperature_2m_min", []) if value is not None and value < 5),
+        "note": "These broad temperature flags do not estimate crop suitability or yield. They are not crop-specific thresholds; confirm with local agronomic guidance.",
+    }
+    return {
+        "alerts": alerts,
+        "tips": tips,
+        "suitability": suitability,
+        "soil_context": {
+            "soil_moisture_percent": soil_moisture,
+            "soil_ph": soil_ph,
+            "note": "Farmer-entered soil values are contextual and not independently verified; soil pH does not alter these weather thresholds.",
+        },
+        "risk_note": "Weather alerts indicate conditions to monitor, not confirmed crop problems or disease diagnoses.",
+    }

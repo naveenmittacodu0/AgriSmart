@@ -1,0 +1,10 @@
+fastapi==0.166.0
+uvicorn[standard]
+python-multipart
+joblib==1.6.0
+numpy==1.26.4
+tensorflow==2.16.1
+Pillow==13.0.0
+scikit-learn
+pandas
+openai==3.74.1

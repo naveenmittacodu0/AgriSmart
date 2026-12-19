@@ -1,0 +1,138 @@
+
+.crop-recommendation {
+  background: white;
+  padding: 30px;
+  margin: 30px 0;
+  border-radius: 15px;
+  border: 1px solid #e5ebe5;
+}
+
+.crop-heading span {
+  color: #218044;
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 1.5px;
+}
+
+.crop-heading h2 {
+  margin: 12px 0;
+  font-size: 23px;
+}
+
+.crop-heading p {
+  color: #849087;
+  font-size: 13px;
+  line-height: 1.6;
+  margin-bottom: 25px;
+}
+
+.crop-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+
+.crop-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.crop-input-group label {
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.crop-input-group input {
+  padding: 13px;
+  border: 1px solid #dce5dd;
+  border-radius: 8px;
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+}
+
+.crop-input-group input:focus {
+  border-color: #218044;
+  box-shadow: 0 0 0 3px #21804415;
+}
+
+.recommend-button {
+  width: 100%;
+  margin-top: 25px;
+  padding: 15px;
+  border: none;
+  border-radius: 8px;
+  background: #218044;
+  color: white;
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.recommend-button:hover {
+  background: #176b38;
+}
+
+.recommend-button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.crop-result {
+  margin-top: 25px;
+  padding: 25px;
+  background: #edf7ee;
+  border-radius: 12px;
+}
+
+.result-label {
+  font-size: 11px;
+  font-weight: bold;
+  color: #218044;
+  letter-spacing: 1px;
+}
+
+.crop-result h2 {
+  margin: 12px 0;
+  color: #176b38;
+  text-transform: capitalize;
+}
+
+.crop-result h3 {
+  margin: 22px 0 12px;
+}
+
+.prediction-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-bottom: 1px solid #d8e8da;
+  text-transform: capitalize;
+}
+
+.result-note {
+  margin-top: 18px;
+  color: #66736a;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.crop-error {
+  background: #fff0ed;
+  color: #b33b2e;
+  padding: 15px;
+  border-radius: 8px;
+  margin-top: 20px;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .crop-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .crop-recommendation {
+    padding: 20px;
+  }
+}
