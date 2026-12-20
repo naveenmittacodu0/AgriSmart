@@ -1,11 +1,13 @@
 """Open-Meteo access with bounded in-memory caching and no location persistence."""
 from datetime import datetime, timezone
 from threading import Lock
-from time import monotonic, sleep
+from time import monotonic, perf_counter, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 import json
+import logging
+import socket
 
 
 WEATHER_TTL_SECONDS = 15 * 60
@@ -15,6 +17,7 @@ _cache = {}
 _cache_lock = Lock()
 _reverse_lock = Lock()
 _last_reverse_call = 0.0
+logger = logging.getLogger(__name__)
 
 
 class WeatherProviderError(Exception):
@@ -23,15 +26,54 @@ class WeatherProviderError(Exception):
 
 def _request_json(url, timeout=8):
     request = Request(url, headers={"User-Agent": "AgriSmart/1.0 weather-advisory"})
+    started = perf_counter()
     try:
         with urlopen(request, timeout=timeout) as response:
             if response.status != 200:
+                duration_ms = round((perf_counter() - started) * 1000)
+                logger.warning("provider_request provider=Open-Meteo category=http_error status_code=%s duration_ms=%s", response.status, duration_ms)
                 raise WeatherProviderError("Weather provider returned an unsuccessful response.")
-            data = json.loads(response.read().decode("utf-8"))
+            try:
+                data = json.loads(response.read().decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                duration_ms = round((perf_counter() - started) * 1000)
+                logger.warning("provider_request provider=Open-Meteo category=invalid_json status_code=%s duration_ms=%s", response.status, duration_ms)
+                raise WeatherProviderError("Weather provider returned invalid JSON.") from None
             if not isinstance(data, dict):
+                duration_ms = round((perf_counter() - started) * 1000)
+                logger.warning("provider_request provider=Open-Meteo category=invalid_json status_code=%s duration_ms=%s", response.status, duration_ms)
                 raise WeatherProviderError("Weather provider returned an invalid response.")
+            duration_ms = round((perf_counter() - started) * 1000)
+            logger.info("provider_request provider=Open-Meteo category=success status_code=%s duration_ms=%s", response.status, duration_ms)
             return data
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
+    except HTTPError as error:
+        duration_ms = round((perf_counter() - started) * 1000)
+        logger.warning("provider_request provider=Open-Meteo category=http_error status_code=%s duration_ms=%s", error.code, duration_ms)
+        raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
+    except (TimeoutError, socket.timeout) as error:
+        duration_ms = round((perf_counter() - started) * 1000)
+        logger.warning("provider_request provider=Open-Meteo category=timeout status_code=none duration_ms=%s", duration_ms)
+        raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
+    except URLError as error:
+        duration_ms = round((perf_counter() - started) * 1000)
+        category = "connection"
+        if isinstance(error.reason, socket.gaierror):
+            category = "dns"
+        logger.warning("provider_request provider=Open-Meteo category=%s status_code=none duration_ms=%s", category, duration_ms)
+        raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
+    except OSError as error:
+        duration_ms = round((perf_counter() - started) * 1000)
+        logger.warning("provider_request provider=Open-Meteo category=connection status_code=none duration_ms=%s", duration_ms)
+        raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
+    except ValueError as error:
+        duration_ms = round((perf_counter() - started) * 1000)
+        logger.warning("provider_request provider=Open-Meteo category=invalid_json status_code=none duration_ms=%s", duration_ms)
+        raise WeatherProviderError("Weather provider returned invalid JSON.") from error
+    except WeatherProviderError:
+        raise
+    except Exception as error:
+        duration_ms = round((perf_counter() - started) * 1000)
+        logger.error("provider_request provider=Open-Meteo category=unexpected status_code=none duration_ms=%s error_type=%s", duration_ms, type(error).__name__)
         raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
 
 
@@ -120,6 +162,7 @@ def get_weather(latitude, longitude):
         if item and now - item[0] < WEATHER_TTL_SECONDS:
             return {**item[1], "cache": "fresh"}
         stale = item if item and now - item[0] < WEATHER_STALE_SECONDS else None
+    request_started = perf_counter()
     try:
         data = _request_json(_weather_url(latitude, longitude))
         current = data.get("current")
@@ -134,6 +177,8 @@ def get_weather(latitude, longitude):
             or not isinstance(daily.get("temperature_2m_max"), list)
             or not isinstance(daily.get("temperature_2m_min"), list)
         ):
+            duration_ms = round((perf_counter() - request_started) * 1000)
+            logger.warning("provider_response provider=Open-Meteo category=missing_fields status_code=200 duration_ms=%s", duration_ms)
             raise WeatherProviderError("Weather provider returned incomplete weather data.")
         result = {
             "latitude": round(float(data.get("latitude", latitude)), 2),
@@ -149,11 +194,19 @@ def get_weather(latitude, longitude):
         }
         with _cache_lock:
             _cache[key] = (monotonic(), result)
+        duration_ms = round((perf_counter() - request_started) * 1000)
+        logger.info("provider_response provider=Open-Meteo category=success status_code=200 duration_ms=%s", duration_ms)
         return result
     except WeatherProviderError:
         if stale:
             return {**stale[1], "cache": "stale"}
         raise
+    except Exception as error:
+        duration_ms = round((perf_counter() - request_started) * 1000)
+        logger.error("provider_response provider=Open-Meteo category=unexpected status_code=200 duration_ms=%s error_type=%s", duration_ms, type(error).__name__)
+        if stale:
+            return {**stale[1], "cache": "stale"}
+        raise WeatherProviderError("Weather provider returned an invalid response.") from error
 
 
 def build_weather_advisory(weather, crop=None, growth_stage=None, soil_moisture=None, soil_ph=None):

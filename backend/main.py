@@ -8,6 +8,8 @@ import numpy as np
 import logging
 import pandas as pd
 import os
+import re
+from time import perf_counter
 from openai import OpenAI, APIConnectionError, APITimeoutError, APIStatusError, RateLimitError, APIError
 
 from PIL import Image, UnidentifiedImageError
@@ -437,8 +439,20 @@ def assistant(data: AssistantInput):
         "For chemical use, severe crop loss, or high-risk decisions, direct farmers to product labels "
         "and local agricultural extension officers. Distinguish general information from location-specific advice."
     )
-    client = OpenAI(api_key=api_key, base_url="https://api.groq.com/openai/v1", timeout=25.0, max_retries=0)
+    started = perf_counter()
+    client = None
+
+    def log_provider_result(category, status_code="none", request_id=None, level="warning"):
+        duration_ms = round((perf_counter() - started) * 1000)
+        safe_request_id = request_id if isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", request_id) else None
+        log = getattr(logger, level)
+        if safe_request_id:
+            log("provider_request provider=Groq model=%s category=%s status_code=%s duration_ms=%s request_id=%s", model, category, status_code, duration_ms, safe_request_id)
+        else:
+            log("provider_request provider=Groq model=%s category=%s status_code=%s duration_ms=%s", model, category, status_code, duration_ms)
+
     try:
+        client = OpenAI(api_key=api_key, base_url="https://api.groq.com/openai/v1", timeout=25.0, max_retries=0)
         completion = client.chat.completions.create(
             model=model,
             messages=[
@@ -449,28 +463,30 @@ def assistant(data: AssistantInput):
         )
         answer = (completion.choices[0].message.content or "").strip()
         if not answer:
-            logger.warning("Groq returned an empty assistant response")
+            log_provider_result("empty_response")
             raise HTTPException(status_code=502, detail="The assistant returned an empty response. Try again later.")
+        log_provider_result("success", status_code=200, level="info")
         return {"success": True, "answer": answer, "model": model, "provider": "Groq"}
     except HTTPException:
         raise
-    except RateLimitError:
-        logger.warning("Groq rate limit reached")
+    except RateLimitError as error:
+        log_provider_result("rate_limit", status_code=429, request_id=getattr(error, "request_id", None))
         raise HTTPException(status_code=503, detail="The assistant is temporarily rate-limited. Try again later.")
     except APITimeoutError:
-        logger.warning("Groq request timed out")
+        log_provider_result("timeout")
         raise HTTPException(status_code=502, detail="The assistant provider timed out. Try again later.")
     except APIConnectionError:
-        logger.warning("Could not connect to Groq")
+        log_provider_result("connection")
         raise HTTPException(status_code=502, detail="The assistant provider is unavailable. Try again later.")
     except APIStatusError as error:
-        logger.warning("Groq returned HTTP status %s", error.status_code)
+        log_provider_result("provider_http_error", status_code=error.status_code, request_id=getattr(error, "request_id", None))
         raise HTTPException(status_code=502, detail="The assistant provider rejected the request. Check model configuration and try again.")
     except APIError as error:
-        logger.error("Groq API error (%s)", type(error).__name__)
+        log_provider_result("provider_api_error", level="error")
         raise HTTPException(status_code=502, detail="The assistant could not get a response. Try again later.")
     except Exception as error:
-        logger.error("Unexpected Groq integration error (%s)", type(error).__name__)
+        log_provider_result("unexpected", level="error")
         raise HTTPException(status_code=502, detail="The assistant could not get a response. Try again later.")
     finally:
-        client.close()
+        if client is not None:
+            client.close()

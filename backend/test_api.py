@@ -1,10 +1,13 @@
 """Focused API contract checks for the existing advisory endpoints."""
 import io
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 import os
 import json
-from unittest.mock import MagicMock
+import socket
+from urllib.error import HTTPError, URLError
+from openai import APIStatusError, RateLimitError, APITimeoutError, APIConnectionError
+from openai._base_client import httpx2 as httpx
 
 from PIL import Image
 from starlette.datastructures import UploadFile
@@ -103,6 +106,67 @@ class AdvisoryApiTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 502)
         self.assertNotIn("private diagnostic", error.exception.detail)
 
+    def test_assistant_status_errors_are_logged_safely(self):
+        from fastapi import HTTPException
+        for status_code, error_type in ((401, APIStatusError), (403, APIStatusError), (404, APIStatusError), (429, RateLimitError)):
+            with self.subTest(status_code=status_code):
+                response = MagicMock()
+                response.status_code = status_code
+                response.headers = {"x-request-id": "req-123"}
+                provider_error = error_type("private body and farmer prompt", response=response, body={"secret": "test-secret"})
+                client = MagicMock()
+                client.chat.completions.create.side_effect = provider_error
+                with patch.dict(os.environ, {"GROQ_API_KEY": "test-secret", "GROQ_MODEL": "test-model"}):
+                    with patch("main.OpenAI", return_value=client):
+                        with self.assertLogs("main", level="WARNING") as captured:
+                            with self.assertRaises(HTTPException):
+                                assistant(AssistantInput(question="private farmer prompt"))
+                output = " ".join(captured.output)
+                self.assertIn("provider=Groq", output)
+                self.assertIn("model=test-model", output)
+                self.assertIn(f"status_code={status_code}", output)
+                self.assertIn("duration_ms=", output)
+                self.assertIn("request_id=req-123", output)
+                self.assertNotIn("test-secret", output)
+                self.assertNotIn("private farmer prompt", output)
+                self.assertNotIn("private body", output)
+
+    def test_assistant_timeout_and_connection_logs_are_safe(self):
+        from fastapi import HTTPException
+        cases = (
+            (APITimeoutError(request=httpx.Request("GET", "https://provider.invalid")), "timeout"),
+            (APIConnectionError(request=httpx.Request("GET", "https://provider.invalid")), "connection"),
+        )
+        for provider_error, category in cases:
+            with self.subTest(category=category):
+                client = MagicMock()
+                client.chat.completions.create.side_effect = provider_error
+                with patch.dict(os.environ, {"GROQ_API_KEY": "test-secret", "GROQ_MODEL": "test-model"}):
+                    with patch("main.OpenAI", return_value=client):
+                        with self.assertLogs("main", level="WARNING") as captured:
+                            with self.assertRaises(HTTPException):
+                                assistant(AssistantInput(question="private farmer prompt"))
+                output = " ".join(captured.output)
+                self.assertIn(f"category={category}", output)
+                self.assertIn("duration_ms=", output)
+                self.assertNotIn("test-secret", output)
+                self.assertNotIn("private farmer prompt", output)
+
+    def test_assistant_success_logs_safe_diagnostics(self):
+        client = MagicMock()
+        client.chat.completions.create.return_value.choices[0].message.content = "Check field moisture."
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-secret", "GROQ_MODEL": "test-model"}):
+            with patch("main.OpenAI", return_value=client):
+                with self.assertLogs("main", level="INFO") as captured:
+                    result = assistant(AssistantInput(question="private farmer prompt"))
+        output = " ".join(captured.output)
+        self.assertEqual(result["answer"], "Check field moisture.")
+        self.assertIn("provider=Groq", output)
+        self.assertIn("category=success", output)
+        self.assertIn("duration_ms=", output)
+        self.assertNotIn("test-secret", output)
+        self.assertNotIn("private farmer prompt", output)
+
     def test_assistant_rejects_blank_questions(self):
         with self.assertRaises(ValueError):
             AssistantInput(question="   ")
@@ -191,6 +255,62 @@ class AdvisoryApiTests(unittest.TestCase):
                     weather_service.get_weather(33.3333, 44.4444)
         finally:
             weather_service._cache.pop(key, None)
+
+    def test_weather_provider_failures_log_categories_without_sensitive_data(self):
+        cases = (
+            (TimeoutError("private timeout"), "timeout"),
+            (URLError(socket.gaierror("private host detail")), "dns"),
+            (HTTPError("https://provider.invalid", 503, "private body", {}, None), "http_error"),
+            (None, "invalid_json"),
+        )
+        class Response:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self):
+                return b"not-json"
+
+        for failure, category in cases:
+            with self.subTest(category=category):
+                if category == "invalid_json":
+                    with patch("services.weather_service.urlopen", return_value=Response()):
+                        with self.assertLogs("services.weather_service", level="WARNING") as captured:
+                            with self.assertRaises(WeatherProviderError):
+                                weather_service._request_json("https://provider.invalid?latitude=17.4")
+                else:
+                    with patch("services.weather_service.urlopen", side_effect=failure):
+                        with self.assertLogs("services.weather_service", level="WARNING") as captured:
+                            with self.assertRaises(WeatherProviderError):
+                                weather_service._request_json("https://provider.invalid?latitude=17.4")
+                output = " ".join(captured.output)
+                self.assertIn("provider=Open-Meteo", output)
+                self.assertIn(f"category={category}", output)
+                self.assertIn("duration_ms=", output)
+                self.assertNotIn("17.4", output)
+                self.assertNotIn("private", output)
+
+    def test_weather_incomplete_response_and_success_are_logged_safely(self):
+        incomplete_key = ("weather", 33.33, 44.44)
+        complete_key = ("weather", 11.11, 22.22)
+        incomplete = {"current": {}, "hourly": {"time": []}, "daily": {"time": [], "temperature_2m_max": []}}
+        complete = {"latitude": 11.11, "longitude": 22.22, "timezone": "UTC", "current": {}, "hourly": {"time": []}, "daily": {"time": [], "temperature_2m_max": [], "temperature_2m_min": []}}
+        try:
+            with patch("services.weather_service._request_json", return_value=incomplete):
+                with self.assertLogs("services.weather_service", level="WARNING") as captured:
+                    with self.assertRaises(WeatherProviderError):
+                        weather_service.get_weather(33.3333, 44.4444)
+            self.assertIn("category=missing_fields", " ".join(captured.output))
+            with patch("services.weather_service._request_json", return_value=complete):
+                with self.assertLogs("services.weather_service", level="INFO") as captured:
+                    result = weather_service.get_weather(11.1111, 22.2222)
+            self.assertEqual(result["cache"], "live")
+            self.assertIn("category=success", " ".join(captured.output))
+            self.assertNotIn("11.11", " ".join(captured.output))
+        finally:
+            weather_service._cache.pop(incomplete_key, None)
+            weather_service._cache.pop(complete_key, None)
 
 
 if __name__ == "__main__":
