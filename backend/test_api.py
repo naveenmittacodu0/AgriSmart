@@ -1,6 +1,11 @@
 """Focused API contract checks for the existing advisory endpoints."""
 import io
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+from threading import Lock
+from time import sleep
 from unittest.mock import patch, MagicMock
 import os
 import json
@@ -245,6 +250,171 @@ class AdvisoryApiTests(unittest.TestCase):
             self.assertEqual(stale["cache"], "stale")
         finally:
             weather_service._cache.pop(key, None)
+
+    def test_weather_cache_reuses_equivalent_coordinates(self):
+        key = ("weather", 11.11, 22.22)
+        weather_service._cache.pop(key, None)
+        sample = {"current": {}, "hourly": {"time": []}, "daily": {"time": [], "temperature_2m_max": [], "temperature_2m_min": []}}
+        try:
+            with patch("services.weather_service._request_json", return_value=sample) as request:
+                first = weather_service.get_weather(11.111, 22.221)
+                nearby = weather_service.get_weather(11.114, 22.224)
+            self.assertEqual(first["cache"], "live")
+            self.assertEqual(nearby["cache"], "fresh")
+            request.assert_called_once()
+        finally:
+            weather_service._cache.pop(key, None)
+
+    def test_weather_duplicate_concurrent_requests_are_coalesced(self):
+        key = ("weather", 41.12, -72.34)
+        weather_service._cache.pop(key, None)
+        weather_service._weather_cooldowns.pop(key, None)
+        sample = {"current": {}, "hourly": {"time": []}, "daily": {"time": [], "temperature_2m_max": [], "temperature_2m_min": []}}
+        calls = 0
+        calls_lock = Lock()
+        def provider(_url):
+            nonlocal calls
+            with calls_lock:
+                calls += 1
+            sleep(0.04)
+            return sample
+        try:
+            with patch("services.weather_service._request_json", side_effect=provider):
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    results = list(pool.map(lambda _: weather_service.get_weather(41.123, -72.344), range(8)))
+            self.assertEqual(calls, 1)
+            self.assertEqual(sum(result["cache"] == "live" for result in results), 1)
+            self.assertEqual(sum(result["cache"] == "fresh" for result in results), 7)
+        finally:
+            weather_service._cache.pop(key, None)
+            weather_service._weather_cooldowns.pop(key, None)
+
+    def test_weather_429_honors_retry_after_and_uses_stale_cache(self):
+        key = ("weather", 51.12, 13.34)
+        now = weather_service.monotonic()
+        stale_result = {"current": {}, "hourly": {"time": []}, "daily": {"time": [], "temperature_2m_max": [], "temperature_2m_min": []}, "updated_at": "older-valid-result", "cache": "live"}
+        weather_service._cache[key] = (now - weather_service.WEATHER_TTL_SECONDS - 1, stale_result)
+        weather_service._weather_cooldowns.pop(key, None)
+        weather_service._weather_provider_cooldown_until = 0.0
+        rate_error = WeatherProviderError("rate limited", status_code=429, retry_after_seconds=120)
+        try:
+            with patch("services.weather_service._request_json", side_effect=rate_error) as request:
+                first = weather_service.get_weather(51.123, 13.344)
+                second = weather_service.get_weather(51.124, 13.343)
+            self.assertEqual(first["cache"], "stale")
+            self.assertEqual(second["cache"], "stale")
+            request.assert_called_once()
+            self.assertGreaterEqual(weather_service._weather_cooldowns[key] - weather_service.monotonic(), 119)
+        finally:
+            weather_service._cache.pop(key, None)
+            weather_service._weather_cooldowns.pop(key, None)
+            weather_service._weather_provider_cooldown_until = 0.0
+
+    def test_weather_429_retry_after_header_is_parsed(self):
+        provider_429 = HTTPError("https://provider.invalid", 429, "private body", {"Retry-After": "90"}, None)
+        with patch("services.weather_service.urlopen", side_effect=provider_429):
+            with self.assertRaises(WeatherProviderError) as captured:
+                weather_service._request_json("https://provider.invalid")
+        self.assertEqual(captured.exception.status_code, 429)
+        self.assertEqual(captured.exception.retry_after_seconds, 90)
+
+    def test_weather_retry_after_http_date_is_parsed(self):
+        retry_time = datetime.now(timezone.utc) + timedelta(seconds=90)
+        retry_after = format_datetime(retry_time, usegmt=True)
+        provider_429 = HTTPError("https://provider.invalid", 429, "private body", {"Retry-After": retry_after}, None)
+        with patch("services.weather_service.urlopen", side_effect=provider_429):
+            with self.assertRaises(WeatherProviderError) as captured:
+                weather_service._request_json("https://provider.invalid")
+        self.assertIsNotNone(captured.exception.retry_after_seconds)
+        self.assertGreater(captured.exception.retry_after_seconds, 85)
+        self.assertLessEqual(captured.exception.retry_after_seconds, 90)
+
+    def test_weather_429_without_cached_data_respects_cooldown_without_retrying(self):
+        key = ("weather", 61.12, 23.34)
+        other_key = ("weather", 61.22, 23.44)
+        weather_service._cache.pop(key, None)
+        weather_service._cache.pop(other_key, None)
+        weather_service._weather_cooldowns.pop(key, None)
+        weather_service._weather_cooldowns.pop(other_key, None)
+        weather_service._weather_provider_cooldown_until = 0.0
+        rate_error = WeatherProviderError("rate limited", status_code=429, retry_after_seconds=45)
+        try:
+            with patch("services.weather_service._request_json", side_effect=rate_error) as request:
+                with self.assertRaises(WeatherProviderError) as first:
+                    weather_service.get_weather(61.123, 23.344)
+                with self.assertRaises(WeatherProviderError) as blocked:
+                    weather_service.get_weather(61.223, 23.444)
+            request.assert_called_once()
+            self.assertEqual(first.exception.status_code, 429)
+            self.assertEqual(blocked.exception.status_code, 429)
+            self.assertGreater(blocked.exception.retry_after_seconds, 0)
+        finally:
+            weather_service._cache.pop(key, None)
+            weather_service._cache.pop(other_key, None)
+            weather_service._weather_cooldowns.pop(key, None)
+            weather_service._weather_cooldowns.pop(other_key, None)
+            weather_service._weather_provider_cooldown_until = 0.0
+
+    def test_weather_provider_cooldown_uses_stale_cache_for_other_location(self):
+        key_a = ("weather", 71.12, 23.34)
+        key_b = ("weather", 72.12, 24.34)
+        stale = {"current": {}, "hourly": {"time": []}, "daily": {"time": [], "temperature_2m_max": [], "temperature_2m_min": []}, "updated_at": "previous-valid-response", "cache": "live"}
+        weather_service._cache.pop(key_a, None)
+        weather_service._cache[key_b] = (weather_service.monotonic() - weather_service.WEATHER_TTL_SECONDS - 1, stale)
+        weather_service._weather_provider_cooldown_until = 0.0
+        weather_service._weather_cooldowns.pop(key_a, None)
+        try:
+            with patch("services.weather_service._request_json", side_effect=WeatherProviderError("429", status_code=429, retry_after_seconds=60)) as request:
+                with self.assertRaises(WeatherProviderError):
+                    weather_service.get_weather(71.123, 23.344)
+                fallback = weather_service.get_weather(72.123, 24.344)
+            self.assertEqual(fallback["cache"], "stale")
+            request.assert_called_once()
+        finally:
+            weather_service._cache.pop(key_a, None)
+            weather_service._cache.pop(key_b, None)
+            weather_service._weather_cooldowns.pop(key_a, None)
+            weather_service._weather_cooldowns.pop(key_b, None)
+            weather_service._weather_provider_cooldown_until = 0.0
+
+    def test_weather_cooldown_prunes_expired_entries(self):
+        now = weather_service.monotonic()
+        expired_key = ("test-cooldown", "expired")
+        active_key = ("test-cooldown", "active")
+        with weather_service._cache_lock:
+            weather_service._weather_cooldowns[expired_key] = now - 1
+            weather_service._weather_cooldowns[active_key] = now + 60
+            weather_service._prune_weather_cooldowns_locked(now)
+            self.assertNotIn(expired_key, weather_service._weather_cooldowns)
+            self.assertIn(active_key, weather_service._weather_cooldowns)
+            weather_service._weather_cooldowns.pop(active_key, None)
+
+    def test_weather_cooldown_collection_is_bounded(self):
+        now = weather_service.monotonic()
+        with patch.object(weather_service, "WEATHER_MAX_COOLDOWNS", 8):
+            with weather_service._cache_lock:
+                weather_service._weather_cooldowns.clear()
+                for index in range(20):
+                    weather_service._weather_cooldowns[("test-limit", index)] = now + index + 1
+                weather_service._prune_weather_cooldowns_locked(now)
+                self.assertEqual(len(weather_service._weather_cooldowns), 8)
+                self.assertIn(("test-limit", 19), weather_service._weather_cooldowns)
+                weather_service._weather_cooldowns.clear()
+
+    def test_weather_cooldown_cleanup_is_thread_safe(self):
+        now = weather_service.monotonic()
+        with patch.object(weather_service, "WEATHER_MAX_COOLDOWNS", 16):
+            with weather_service._cache_lock:
+                weather_service._weather_cooldowns.clear()
+            def add_and_prune(index):
+                with weather_service._cache_lock:
+                    weather_service._weather_cooldowns[("test-thread", index)] = now + index + 1
+                    weather_service._prune_weather_cooldowns_locked(now)
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                list(pool.map(add_and_prune, range(100)))
+            with weather_service._cache_lock:
+                self.assertLessEqual(len(weather_service._weather_cooldowns), 16)
+                weather_service._weather_cooldowns.clear()
 
     def test_weather_rejects_incomplete_provider_payload(self):
         key = ("weather", 33.33, 44.44)

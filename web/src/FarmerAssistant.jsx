@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { apiUrl } from "./api";
+import { normalizeAssistantErrorDetail } from "./assistantErrors";
 
 function BotIcon({ size = 25 }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M8 12h.1M16 12h.1M9 16h6M2 11v5M22 11v5"/><circle cx="12" cy="3" r="1"/></svg>;
@@ -63,9 +64,9 @@ export default function FarmerAssistant() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: asked }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "The assistant could not respond. Please try again.");
-      if (typeof data.answer !== "string" || !data.answer.trim()) throw new Error("The assistant returned an empty answer. Please try again.");
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(normalizeAssistantErrorDetail(data?.detail));
+      if (typeof data?.answer !== "string" || !data.answer.trim()) throw new Error("The assistant returned an empty answer. Please try again.");
       setMessages(current => [...current, { id: `${Date.now()}-a`, role: "assistant", text: data.answer }]);
     } catch (error) {
       setMessages(current => [...current, { id: `${Date.now()}-e`, role: "error", text: error.message || "Could not connect to the advisory service." }]);

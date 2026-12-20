@@ -1,5 +1,6 @@
 """Open-Meteo access with bounded in-memory caching and no location persistence."""
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from threading import Lock
 from time import monotonic, perf_counter, sleep
 from urllib.error import HTTPError, URLError
@@ -12,16 +13,55 @@ import socket
 
 WEATHER_TTL_SECONDS = 15 * 60
 WEATHER_STALE_SECONDS = 6 * 60 * 60
+WEATHER_RATE_LIMIT_COOLDOWN_SECONDS = 60
+WEATHER_MAX_COOLDOWNS = 1024
 GEOCODE_TTL_SECONDS = 24 * 60 * 60
 _cache = {}
 _cache_lock = Lock()
+_weather_inflight = {}
+_weather_cooldowns = {}
+_weather_provider_cooldown_until = 0.0
+_weather_provider_request_lock = Lock()
 _reverse_lock = Lock()
 _last_reverse_call = 0.0
 logger = logging.getLogger(__name__)
 
 
 class WeatherProviderError(Exception):
-    pass
+    def __init__(self, message, status_code=None, retry_after_seconds=None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after_seconds = retry_after_seconds
+
+
+def _parse_retry_after(value):
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value.strip()))
+    except (TypeError, ValueError):
+        try:
+            retry_time = parsedate_to_datetime(value)
+            if retry_time.tzinfo is None:
+                retry_time = retry_time.replace(tzinfo=timezone.utc)
+            return max(0.0, (retry_time - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
+def _prune_weather_cooldowns_locked(now):
+    """Remove expired entries and bound retained per-location cooldowns.
+
+    The caller must hold _cache_lock.
+    """
+    for key, cooldown_until in tuple(_weather_cooldowns.items()):
+        if cooldown_until <= now:
+            _weather_cooldowns.pop(key, None)
+    overflow = len(_weather_cooldowns) - WEATHER_MAX_COOLDOWNS
+    if overflow > 0:
+        oldest = sorted(_weather_cooldowns, key=_weather_cooldowns.__getitem__)[:overflow]
+        for key in oldest:
+            _weather_cooldowns.pop(key, None)
 
 
 def _request_json(url, timeout=8):
@@ -49,7 +89,8 @@ def _request_json(url, timeout=8):
     except HTTPError as error:
         duration_ms = round((perf_counter() - started) * 1000)
         logger.warning("provider_request provider=Open-Meteo category=http_error status_code=%s duration_ms=%s", error.code, duration_ms)
-        raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
+        retry_after = _parse_retry_after(error.headers.get("Retry-After") if error.headers else None) if error.code == 429 else None
+        raise WeatherProviderError("Weather provider is temporarily unavailable.", status_code=error.code, retry_after_seconds=retry_after) from error
     except (TimeoutError, socket.timeout) as error:
         duration_ms = round((perf_counter() - started) * 1000)
         logger.warning("provider_request provider=Open-Meteo category=timeout status_code=none duration_ms=%s", duration_ms)
@@ -152,16 +193,27 @@ def _weather_url(latitude, longitude):
     return f"https://api.open-meteo.com/v1/forecast?{params}"
 
 
-def get_weather(latitude, longitude):
-    # Open-Meteo forecast grid is regional; key the temporary cache to a coarse
-    # ~1 km cell and return only rounded coordinates from cached metadata.
-    key = ("weather", round(float(latitude), 2), round(float(longitude), 2))
+def _load_weather(latitude, longitude, key):
+    global _weather_provider_cooldown_until
     now = monotonic()
     with _cache_lock:
+        _prune_weather_cooldowns_locked(now)
         item = _cache.get(key)
         if item and now - item[0] < WEATHER_TTL_SECONDS:
             return {**item[1], "cache": "fresh"}
         stale = item if item and now - item[0] < WEATHER_STALE_SECONDS else None
+        cooldown_until = _weather_cooldowns.get(key, 0.0)
+        provider_cooldown_until = _weather_provider_cooldown_until
+        if provider_cooldown_until > now or cooldown_until > now:
+            wait_until = max(provider_cooldown_until, cooldown_until)
+            if stale:
+                logger.info("weather_cache provider=Open-Meteo category=stale_during_cooldown")
+                return {**stale[1], "cache": "stale"}
+            raise WeatherProviderError("Weather provider is temporarily rate-limited.", status_code=429, retry_after_seconds=wait_until - now)
+        if provider_cooldown_until:
+            _weather_provider_cooldown_until = 0.0
+        if cooldown_until:
+            _weather_cooldowns.pop(key, None)
     request_started = perf_counter()
     try:
         data = _request_json(_weather_url(latitude, longitude))
@@ -194,10 +246,24 @@ def get_weather(latitude, longitude):
         }
         with _cache_lock:
             _cache[key] = (monotonic(), result)
+            _weather_cooldowns.pop(key, None)
         duration_ms = round((perf_counter() - request_started) * 1000)
         logger.info("provider_response provider=Open-Meteo category=success status_code=200 duration_ms=%s", duration_ms)
         return result
-    except WeatherProviderError:
+    except WeatherProviderError as error:
+        if error.status_code == 429:
+            cooldown = error.retry_after_seconds
+            if cooldown is None:
+                cooldown = WEATHER_RATE_LIMIT_COOLDOWN_SECONDS
+            with _cache_lock:
+                now = monotonic()
+                cooldown_until = now + cooldown
+                _weather_cooldowns[key] = cooldown_until
+                _weather_provider_cooldown_until = max(_weather_provider_cooldown_until, cooldown_until)
+                _prune_weather_cooldowns_locked(now)
+            if stale:
+                logger.info("weather_cache provider=Open-Meteo category=stale_after_429")
+                return {**stale[1], "cache": "stale"}
         if stale:
             return {**stale[1], "cache": "stale"}
         raise
@@ -207,6 +273,34 @@ def get_weather(latitude, longitude):
         if stale:
             return {**stale[1], "cache": "stale"}
         raise WeatherProviderError("Weather provider returned an invalid response.") from error
+
+
+def get_weather(latitude, longitude):
+    # Open-Meteo forecast grid is regional; key the temporary cache to a coarse
+    # ~1 km cell and return only rounded coordinates from cached metadata.
+    key = ("weather", round(float(latitude), 2), round(float(longitude), 2))
+    with _cache_lock:
+        inflight = _weather_inflight.get(key)
+        if inflight is None:
+            inflight = {"lock": Lock(), "users": 0}
+            _weather_inflight[key] = inflight
+        inflight["users"] += 1
+    key_lock = inflight["lock"]
+    key_lock.acquire()
+    try:
+        now = monotonic()
+        with _cache_lock:
+            item = _cache.get(key)
+            if item and now - item[0] < WEATHER_TTL_SECONDS:
+                return {**item[1], "cache": "fresh"}
+        with _weather_provider_request_lock:
+            return _load_weather(latitude, longitude, key)
+    finally:
+        key_lock.release()
+        with _cache_lock:
+            inflight["users"] -= 1
+            if inflight["users"] == 0:
+                _weather_inflight.pop(key, None)
 
 
 def build_weather_advisory(weather, crop=None, growth_stage=None, soil_moisture=None, soil_ph=None):
