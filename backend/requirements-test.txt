@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# The verified CORS run used Starlette TestClient with httpx2 2.18.2,
+# installed transitively by the existing OpenAI dependency.
+# Keep httpx only as Starlette's legacy fallback when httpx2 is unavailable.
+httpx==0.28.1
