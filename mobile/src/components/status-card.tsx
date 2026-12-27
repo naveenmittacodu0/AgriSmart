@@ -1,20 +1,29 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius, space } from '@/constants/theme';
+import { colors, space, surface, type } from '@/constants/theme';
+import { IconTile } from './ui';
+import type { IconName } from './icon';
 
-type StatusCardProps = {
-  active: boolean;
-  description: string;
+export function StatusCard({
+  title, description, icon, tone = 'neutral',
+}: {
   title: string;
-};
-
-export function StatusCard({ active, description, title }: StatusCardProps) {
+  description?: string;
+  icon: IconName;
+  tone?: 'neutral' | 'warning' | 'error' | 'loading';
+}) {
+  const color = tone === 'error' ? colors.danger : colors.ink;
   return (
-    <View style={styles.card}>
-      <View style={[styles.dot, active && styles.activeDot]} />
+    <View
+      accessibilityLiveRegion={tone === 'error' ? 'polite' : undefined}
+      accessibilityState={{ busy: tone === 'loading' }}
+      style={[styles.card, tone === 'warning' && styles.warning, tone === 'error' && styles.error]}>
+      {tone === 'loading'
+        ? <ActivityIndicator color={colors.forest} />
+        : <IconTile icon={icon} accent={tone === 'warning'} />}
       <View style={styles.copy}>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.description}>{description}</Text>
+        <Text style={[styles.title, { color }]}>{title}</Text>
+        {description && <Text style={styles.description}>{description}</Text>}
       </View>
     </View>
   );
@@ -22,39 +31,15 @@ export function StatusCard({ active, description, title }: StatusCardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    alignItems: 'flex-start',
-    backgroundColor: colors.surface,
-    borderColor: colors.outline,
-    borderRadius: radius.card,
-    borderWidth: 1,
+    ...surface,
+    alignItems: 'center',
     flexDirection: 'row',
     gap: space.sm,
     padding: space.md,
   },
-  dot: {
-    borderColor: colors.muted,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    height: 10,
-    marginTop: 5,
-    width: 10,
-  },
-  activeDot: {
-    backgroundColor: colors.forest,
-    borderColor: colors.forest,
-  },
-  copy: {
-    flex: 1,
-    gap: space.xs,
-  },
-  title: {
-    color: colors.ink,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  description: {
-    color: colors.muted,
-    fontSize: 14,
-    lineHeight: 20,
-  },
+  warning: { backgroundColor: colors.amberTint, borderColor: colors.amber },
+  error: { backgroundColor: colors.dangerTint, borderColor: colors.danger },
+  copy: { flex: 1, gap: space.xs },
+  title: { ...type.label },
+  description: { ...type.small, color: colors.muted, lineHeight: 21 },
 });

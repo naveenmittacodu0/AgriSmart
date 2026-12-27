@@ -1,15 +1,30 @@
-import type { PropsWithChildren } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useRef } from 'react';
+import type { ComponentRef, PropsWithChildren } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, space } from '@/constants/theme';
 
-export function Screen({ children }: PropsWithChildren) {
+export function Screen({ children, resetOnFocus = false }: PropsWithChildren<{ resetOnFocus?: boolean }>) {
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  useFocusEffect(useCallback(() => {
+    if (resetOnFocus) scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [resetOnFocus]));
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={styles.content}>{children}</View>
-      </ScrollView>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.fill}>
+        <ScrollView
+          ref={scroll}
+          contentContainerStyle={styles.scrollContent}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          overScrollMode="never">
+          <View style={styles.content}>{children}</View>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -19,6 +34,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
     flex: 1,
   },
+  fill: { flex: 1 },
   scrollContent: {
     alignItems: 'center',
     paddingHorizontal: space.lg,
@@ -27,7 +43,7 @@ const styles = StyleSheet.create({
   },
   content: {
     gap: space.lg,
-    maxWidth: 480,
+    maxWidth: 600,
     width: '100%',
   },
 });
