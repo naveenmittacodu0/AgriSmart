@@ -52,19 +52,20 @@ def summary(values):
     }
 
 
-def install_provider_fixtures(api):
+def install_provider_fixtures():
     def blocked(*_args, **_kwargs):
         raise AssertionError("Live provider access is disabled in this utility")
 
-    from services import weather_service
+    from routers import weather
+    from services import groq_assistant, weather_service
 
     weather_service.urlopen = blocked
-    api.search_locations = lambda _query: []
-    api.reverse_geocode = lambda lat, lon: {
+    weather.search_locations = lambda _query: []
+    weather.reverse_geocode = lambda lat, lon: {
         "latitude": lat, "longitude": lon, "name": "Benchmark fixture",
         "source": "local fixture",
     }
-    api.get_weather = lambda lat, lon: {
+    weather.get_weather = lambda lat, lon: {
         "latitude": lat, "longitude": lon, "timezone": "UTC",
         "current": {"temperature_2m": 24, "weather_code": 0},
         "hourly": {"time": []},
@@ -74,7 +75,7 @@ def install_provider_fixtures(api):
     answer = SimpleNamespace(choices=[
         SimpleNamespace(message=SimpleNamespace(content="Local assistant fixture."))
     ])
-    api.OpenAI = lambda **_kwargs: SimpleNamespace(
+    groq_assistant.OpenAI = lambda **_kwargs: SimpleNamespace(
         chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_kw: answer)),
         close=lambda: None,
     )
@@ -103,9 +104,13 @@ def synthetic_image(image_module, draw_module, image_format):
     return content.getvalue()
 
 
-def run_checks(api, client, repeats, startup_ms):
+def run_checks(client, repeats, startup_ms):
     import numpy as np
     from PIL import Image, ImageDraw
+
+    from config import PROJECT_ROOT
+    from routers.inference import MAX_IMAGE_BYTES
+    from services import crop_inference, disease_inference
 
     def timed_post(path, **payload):
         start = time.perf_counter()
@@ -117,8 +122,8 @@ def run_checks(api, client, repeats, startup_ms):
     def upload(content):
         return {"files": {"file": ("synthetic-leaf.png", content, "image/png")}}
 
-    rf_model = api.crop_model
-    features = list(api.feature_names)
+    rf_model = crop_inference.crop_model
+    features = list(crop_inference.feature_names)
     assert list(rf_model.feature_names_in_) == features
     crop_classes = rf_model.classes_.tolist()
     rf_timings = []
@@ -140,7 +145,7 @@ def run_checks(api, client, repeats, startup_ms):
     assert client.get("/docs").status_code == 200
     assert "/detect-disease" in client.get("/openapi.json").json()["paths"]
     assert client.get("/crops").json()["crops"] == sorted(crop_classes)
-    samples = crop_inputs(api.PROJECT_ROOT / "datasets" / "Crop_recommendation.csv", features)
+    samples = crop_inputs(PROJECT_ROOT / "datasets" / "Crop_recommendation.csv", features)
     crop_times = []
     crop_results = {}
     for label, sample in [*samples.items(), *(list(samples.items()) * repeats)]:
@@ -165,7 +170,7 @@ def run_checks(api, client, repeats, startup_ms):
         "empty": (b"", 400),
         "unrecognized": (b"not an image", 400),
         "GIF": (synthetic_image(Image, ImageDraw, "GIF"), 415),
-        "above_byte_limit": (b"x" * (api.MAX_IMAGE_BYTES + 1), 413),
+        "above_byte_limit": (b"x" * (MAX_IMAGE_BYTES + 1), 413),
     }
     for name, (content, expected) in invalid_images.items():
         response = client.post("/detect-disease", **upload(content))
@@ -176,10 +181,10 @@ def run_checks(api, client, repeats, startup_ms):
     disease_timings = []
     model_info = {}
     load_memory = {}
-    get_model = api.get_disease_model
+    get_model = disease_inference.get_disease_model
 
     def record_load():
-        if api.disease_model is not None:
+        if disease_inference.disease_model is not None:
             return get_model()
         load_memory["before_deserialize"] = working_set_mib()
         start = time.perf_counter()
@@ -188,7 +193,7 @@ def run_checks(api, client, repeats, startup_ms):
         load_memory["after_deserialize"] = working_set_mib()
         model_info.update(input_shape=model.input_shape, output_shape=model.output_shape)
         assert model.input_shape == (None, 160, 160, 3)
-        assert model.output_shape == (None, len(api.disease_classes))
+        assert model.output_shape == (None, len(disease_inference.disease_classes))
         predict = model.predict
 
         def record_prediction(batch, **kwargs):
@@ -197,7 +202,7 @@ def run_checks(api, client, repeats, startup_ms):
             start = time.perf_counter()
             probabilities = predict(batch, **kwargs)
             disease_timings.append(milliseconds(start))
-            assert probabilities.shape == (1, len(api.disease_classes))
+            assert probabilities.shape == (1, len(disease_inference.disease_classes))
             assert np.all(np.isfinite(probabilities)) and np.all((probabilities >= 0) & (probabilities <= 1))
             assert np.isclose(probabilities.sum(), 1)
             return probabilities
@@ -205,18 +210,19 @@ def run_checks(api, client, repeats, startup_ms):
         model.predict = record_prediction
         return model
 
-    api.get_disease_model = record_load
+    disease_inference.get_disease_model = record_load
     before = working_set_mib()
     disease_result, cold_disease = timed_post("/detect-disease", **upload(image))
     after_first = working_set_mib()
     assert set(disease_result) == {"success", "predicted_disease", "confidence", "top_predictions"}
     assert disease_result["success"] and len(disease_result["top_predictions"]) == 3
-    assert all(item["disease"] in api.disease_classes and 0 <= item["confidence"] <= 100
+    assert all(item["disease"] in disease_inference.disease_classes and 0 <= item["confidence"] <= 100
                for item in disease_result["top_predictions"])
     warmed_disease = [timed_post("/detect-disease", **upload(image))[1] for _ in range(repeats)]
     assert client.get("/health").json()["disease_model"] == "loaded"
-    label_file = api.PROJECT_ROOT / "ml_models" / "plant_disease_classes.txt"
-    assert label_file.read_text(encoding="utf-8").splitlines() == api.disease_classes
+    assert len(load_times) == 1
+    label_file = PROJECT_ROOT / "ml_models" / "plant_disease_classes.txt"
+    assert label_file.read_text(encoding="utf-8").splitlines() == disease_inference.disease_classes
 
     fertilizer, _ = timed_post("/fertilizer-advice", json={
         "crop": "rice", "nitrogen": 90, "phosphorus": 42, "potassium": 43, "ph": 6.5,
@@ -249,7 +255,7 @@ def run_checks(api, client, repeats, startup_ms):
         "invalid_crop_statuses": invalid_crop,
         "invalid_image_statuses": {name: expected for name, (_, expected) in invalid_images.items()},
         "disease_model": model_info,
-        "ordered_disease_labels": api.disease_classes,
+        "ordered_disease_labels": disease_inference.disease_classes,
         "disease_load_ms": round(load_times[0], 2),
         "disease_cold_predict_ms": round(disease_timings[0], 2),
         "disease_cold_http_ms": round(cold_disease, 2),
@@ -279,7 +285,7 @@ def main():
     import uvicorn
     import main as api
 
-    install_provider_fixtures(api)
+    install_provider_fixtures()
     if args.serve:
         uvicorn.run(api.app, host="127.0.0.1", port=8000)
         return
@@ -298,7 +304,7 @@ def main():
                     time.sleep(0.01)
                 client.get("/health").raise_for_status()
                 startup_ms = milliseconds(start)
-                print(json.dumps(run_checks(api, client, args.repeats, startup_ms), indent=2))
+                print(json.dumps(run_checks(client, args.repeats, startup_ms), indent=2))
         finally:
             server.should_exit = True
             worker.join(timeout=10)
