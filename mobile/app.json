@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "AgriSmart",
+    "slug": "agrismart-mobile",
+    "scheme": "agrismart",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": ["expo-router"]
+  }
+}
