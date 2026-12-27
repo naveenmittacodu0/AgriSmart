@@ -21,10 +21,11 @@ from main import create_app
 from routers.advisory import (
     assistant, fertilizer_advice, get_yield_crops, get_yield_reference, irrigation_advice,
 )
-from routers.inference import recommend_crop, validate_leaf_image
+from routers.inference import recommend_crop
 from routers.system import get_crops, health
 from routers.weather import weather_advisory, weather_forecast, weather_geocode
 from schemas import AssistantInput, CropInput, FertilizerInput, IrrigationInput, WeatherAdvisoryInput
+from services.leaf_image import validate_leaf_image
 from services.weather_service import WeatherProviderError
 import services.weather_service as weather_service
 
@@ -78,7 +79,7 @@ class AdvisoryApiTests(unittest.TestCase):
         self.assertEqual(getattr(error.exception, "status_code", None), 415)
 
     def test_rejects_oversized_image(self):
-        with patch("routers.inference.MAX_IMAGE_BYTES", 8):
+        with patch("services.leaf_image.MAX_IMAGE_BYTES", 8):
             from fastapi import HTTPException
             with self.assertRaises(HTTPException) as error:
                 validate_leaf_image(b"123456789")

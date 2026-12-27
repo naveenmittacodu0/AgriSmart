@@ -1,31 +1,49 @@
 """FastAPI application entry point used by Uvicorn."""
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from config import get_cors_origins
+from config import get_cors_origins, get_security_settings
+from request_limits import RATE_LIMIT_RESPONSE, RequestLimitsMiddleware
+from services.disease_worker import DiseaseWorker
 
 
 def create_app():
     # Reject invalid CORS configuration before loading model or dataset artifacts.
     allowed_origins = get_cors_origins()
+    settings = get_security_settings()
 
     from routers import inference, system, advisory, weather
+
+    @asynccontextmanager
+    async def lifespan(application):
+        worker = DiseaseWorker(settings.disease_workers)
+        application.state.disease_worker = worker
+        try:
+            yield
+        finally:
+            await worker.close()
 
     application = FastAPI(
         title="Smart Crop Advisory System",
         description="AI-Based Smart Agriculture Platform",
         version="1.1.0",
+        lifespan=lifespan,
     )
+    application.state.security_settings = settings
+    application.add_middleware(RequestLimitsMiddleware, settings=settings)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Retry-After"],
     )
     application.include_router(system.router)
-    application.include_router(weather.router)
+    application.include_router(weather.router, responses={429: RATE_LIMIT_RESPONSE})
     application.include_router(inference.router)
     application.include_router(advisory.router)
     return application
