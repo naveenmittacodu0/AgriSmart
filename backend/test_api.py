@@ -14,17 +14,36 @@ from urllib.error import HTTPError, URLError
 from openai import APIStatusError, RateLimitError, APITimeoutError, APIConnectionError
 from openai._base_client import httpx2 as httpx
 
+from fastapi.testclient import TestClient
 from PIL import Image
-from starlette.datastructures import UploadFile
 
-from main import (
-    CropInput, FertilizerInput, IrrigationInput, crop_model, disease_classes,
-    get_crops, health, recommend_crop, fertilizer_advice, irrigation_advice,
-    validate_leaf_image, get_yield_crops, get_yield_reference, AssistantInput, assistant,
-    WeatherAdvisoryInput, weather_advisory, weather_forecast, weather_geocode,
+from main import create_app
+from routers.advisory import (
+    assistant, fertilizer_advice, get_yield_crops, get_yield_reference, irrigation_advice,
 )
+from routers.inference import recommend_crop, validate_leaf_image
+from routers.system import get_crops, health
+from routers.weather import weather_advisory, weather_forecast, weather_geocode
+from schemas import AssistantInput, CropInput, FertilizerInput, IrrigationInput, WeatherAdvisoryInput
 from services.weather_service import WeatherProviderError
 import services.weather_service as weather_service
+
+
+class ApplicationAssemblyTests(unittest.TestCase):
+    def test_fresh_app_reuses_process_model_state(self):
+        loaded_disease_model = object()
+        with (
+            patch.dict(os.environ, {"CORS_ORIGINS": ""}),
+            patch("joblib.load") as deserialize_crop_model,
+            patch("services.disease_inference.disease_model", loaded_disease_model),
+            TestClient(create_app()) as client,
+        ):
+            response = client.get("/health")
+        deserialize_crop_model.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "status": "ready", "crop_model": "loaded", "disease_model": "loaded",
+        })
 
 
 class AdvisoryApiTests(unittest.TestCase):
@@ -59,7 +78,7 @@ class AdvisoryApiTests(unittest.TestCase):
         self.assertEqual(getattr(error.exception, "status_code", None), 415)
 
     def test_rejects_oversized_image(self):
-        with patch("main.MAX_IMAGE_BYTES", 8):
+        with patch("routers.inference.MAX_IMAGE_BYTES", 8):
             from fastapi import HTTPException
             with self.assertRaises(HTTPException) as error:
                 validate_leaf_image(b"123456789")
@@ -91,7 +110,7 @@ class AdvisoryApiTests(unittest.TestCase):
         client = MagicMock()
         client.chat.completions.create.return_value.choices[0].message.content = "Check soil moisture first."
         with patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_MODEL": "test-model"}):
-            with patch("main.OpenAI", return_value=client) as mocked_client:
+            with patch("services.groq_assistant.OpenAI", return_value=client) as mocked_client:
                 result = assistant(AssistantInput(question="When should I irrigate?"))
         self.assertEqual(result["answer"], "Check soil moisture first.")
         self.assertEqual(result["model"], "test-model")
@@ -105,7 +124,7 @@ class AdvisoryApiTests(unittest.TestCase):
         client = MagicMock()
         client.chat.completions.create.side_effect = RuntimeError("private diagnostic")
         with patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}):
-            with patch("main.OpenAI", return_value=client):
+            with patch("services.groq_assistant.OpenAI", return_value=client):
                 with self.assertRaises(HTTPException) as error:
                     assistant(AssistantInput(question="How do I improve soil?"))
         self.assertEqual(error.exception.status_code, 502)
@@ -122,8 +141,8 @@ class AdvisoryApiTests(unittest.TestCase):
                 client = MagicMock()
                 client.chat.completions.create.side_effect = provider_error
                 with patch.dict(os.environ, {"GROQ_API_KEY": "test-secret", "GROQ_MODEL": "test-model"}):
-                    with patch("main.OpenAI", return_value=client):
-                        with self.assertLogs("main", level="WARNING") as captured:
+                    with patch("services.groq_assistant.OpenAI", return_value=client):
+                        with self.assertLogs("services.groq_assistant", level="WARNING") as captured:
                             with self.assertRaises(HTTPException):
                                 assistant(AssistantInput(question="private farmer prompt"))
                 output = " ".join(captured.output)
@@ -147,8 +166,8 @@ class AdvisoryApiTests(unittest.TestCase):
                 client = MagicMock()
                 client.chat.completions.create.side_effect = provider_error
                 with patch.dict(os.environ, {"GROQ_API_KEY": "test-secret", "GROQ_MODEL": "test-model"}):
-                    with patch("main.OpenAI", return_value=client):
-                        with self.assertLogs("main", level="WARNING") as captured:
+                    with patch("services.groq_assistant.OpenAI", return_value=client):
+                        with self.assertLogs("services.groq_assistant", level="WARNING") as captured:
                             with self.assertRaises(HTTPException):
                                 assistant(AssistantInput(question="private farmer prompt"))
                 output = " ".join(captured.output)
@@ -161,8 +180,8 @@ class AdvisoryApiTests(unittest.TestCase):
         client = MagicMock()
         client.chat.completions.create.return_value.choices[0].message.content = "Check field moisture."
         with patch.dict(os.environ, {"GROQ_API_KEY": "test-secret", "GROQ_MODEL": "test-model"}):
-            with patch("main.OpenAI", return_value=client):
-                with self.assertLogs("main", level="INFO") as captured:
+            with patch("services.groq_assistant.OpenAI", return_value=client):
+                with self.assertLogs("services.groq_assistant", level="INFO") as captured:
                     result = assistant(AssistantInput(question="private farmer prompt"))
         output = " ".join(captured.output)
         self.assertEqual(result["answer"], "Check field moisture.")
@@ -184,7 +203,7 @@ class AdvisoryApiTests(unittest.TestCase):
 
     def test_weather_endpoint_preserves_seven_day_hourly_data(self):
         sample = {"current": {"temperature_2m": 27}, "hourly": {"time": ["2026-01-01T00:00"]}, "daily": {"time": ["2026-01-01"]}, "cache": "live"}
-        with patch("main.get_weather", return_value=sample) as mocked:
+        with patch("routers.weather.get_weather", return_value=sample) as mocked:
             result = weather_forecast(latitude=17.4, longitude=78.4)
         self.assertEqual(result["hourly"]["time"], sample["hourly"]["time"])
         mocked.assert_called_once_with(17.4, 78.4)
@@ -196,7 +215,7 @@ class AdvisoryApiTests(unittest.TestCase):
             "daily": {"temperature_2m_max": [36], "temperature_2m_min": [4], "precipitation_probability_max": [70], "precipitation_sum": [14], "wind_speed_10m_max": [32]},
             "updated_at": "2026-01-01T00:00:00+00:00", "cache": "live",
         }
-        with patch("main.get_weather", return_value=sample):
+        with patch("routers.weather.get_weather", return_value=sample):
             result = weather_advisory(WeatherAdvisoryInput(latitude=17.4, longitude=78.4, crop="Rice", growth_stage="Flowering", soil_moisture=20))
         topics = {alert["topic"] for alert in result["advisory"]["alerts"]}
         self.assertTrue({"Heat stress", "Rain planning", "Heavy rain window", "Strong wind", "Disease-favorable weather"}.issubset(topics))
@@ -205,14 +224,14 @@ class AdvisoryApiTests(unittest.TestCase):
 
     def test_weather_provider_failure_maps_to_safe_response(self):
         from fastapi import HTTPException
-        with patch("main.get_weather", side_effect=WeatherProviderError("private upstream error")):
+        with patch("routers.weather.get_weather", side_effect=WeatherProviderError("private upstream error")):
             with self.assertRaises(HTTPException) as error:
                 weather_forecast(latitude=17.4, longitude=78.4)
         self.assertEqual(error.exception.status_code, 502)
         self.assertNotIn("private upstream error", error.exception.detail)
 
     def test_weather_geocode_uses_bounded_search_results(self):
-        with patch("main.search_locations", return_value=[{"name": "Hyderabad", "latitude": 17.4, "longitude": 78.4}]) as mocked:
+        with patch("routers.weather.search_locations", return_value=[{"name": "Hyderabad", "latitude": 17.4, "longitude": 78.4}]) as mocked:
             result = weather_geocode("Hyd")
         self.assertEqual(result["results"][0]["name"], "Hyderabad")
         mocked.assert_called_once_with("Hyd")

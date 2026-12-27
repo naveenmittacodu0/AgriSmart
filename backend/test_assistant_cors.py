@@ -20,7 +20,7 @@ class AssistantCorsTests(unittest.TestCase):
         # without reloading the main module used by other tests.
         with (
             patch.dict(os.environ, {"CORS_ORIGINS": configured_origins}, clear=True),
-            patch("openai.OpenAI") as groq,
+            patch("services.groq_assistant.OpenAI") as groq,
             patch("services.weather_service.urlopen") as weather,
         ):
             app = runpy.run_path(str(APP_PATH))["app"]
@@ -67,6 +67,11 @@ class AssistantCorsTests(unittest.TestCase):
         )
         self.assert_origin_allowed(allowed, CUSTOM_ORIGIN)
         self.assert_origin_denied(denied)
+
+    def test_wildcard_configuration_is_rejected(self):
+        with patch.dict(os.environ, {"CORS_ORIGINS": f"{LOCAL_ORIGIN}, *"}):
+            with self.assertRaisesRegex(ValueError, "must contain explicit origins"):
+                runpy.run_path(str(APP_PATH))
 
     def test_allows_json_post_preflight(self):
         response, = self.preflights(LOCAL_ORIGIN, requested_headers="content-type")
