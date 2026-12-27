@@ -108,8 +108,7 @@ def run_checks(client, repeats, startup_ms):
     import numpy as np
     from PIL import Image, ImageDraw
 
-    from config import PROJECT_ROOT
-    from routers.inference import MAX_IMAGE_BYTES
+    from config import MAX_IMAGE_BYTES, PROJECT_ROOT
     from services import crop_inference, disease_inference
 
     def timed_post(path, **payload):
@@ -255,6 +254,7 @@ def run_checks(client, repeats, startup_ms):
         "invalid_crop_statuses": invalid_crop,
         "invalid_image_statuses": {name: expected for name, (_, expected) in invalid_images.items()},
         "disease_model": model_info,
+        "disease_smoke_result": disease_result,
         "ordered_disease_labels": disease_inference.disease_classes,
         "disease_load_ms": round(load_times[0], 2),
         "disease_cold_predict_ms": round(disease_timings[0], 2),

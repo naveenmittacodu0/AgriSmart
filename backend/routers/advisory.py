@@ -4,6 +4,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 
+from request_limits import RATE_LIMIT_RESPONSE
 from schemas import AssistantInput, FertilizerInput, IrrigationInput
 from services import yield_reference
 from services.fertilizer_advisor import get_fertilizer_advice
@@ -52,6 +53,6 @@ def irrigation_advice(data: IrrigationInput):
     )
 
 
-@router.post("/assistant")
+@router.post("/assistant", responses={429: RATE_LIMIT_RESPONSE})
 def assistant(data: AssistantInput):
     return get_assistant_answer(data.question)

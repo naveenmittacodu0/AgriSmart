@@ -1,6 +1,8 @@
 """MobileNetV2 preprocessing, ordered labels, and lazy model inference."""
 
+from contextlib import closing
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from PIL import Image
@@ -33,27 +35,23 @@ with open(TRAIN_FILE, "r", encoding="utf-8") as file:
 
 disease_classes = sorted(disease_classes)
 disease_model = None
+_model_load_lock = Lock()
 
 
 def get_disease_model():
     global disease_model
     if disease_model is None:
-        import tensorflow as tf
-        disease_model = tf.keras.models.load_model(DISEASE_MODEL_PATH)
+        with _model_load_lock:
+            if disease_model is None:
+                import tensorflow as tf
+                disease_model = tf.keras.models.load_model(DISEASE_MODEL_PATH)
     return disease_model
 
 
 def predict_disease(image):
-    image = image.resize(
-        (160, 160),
-        Image.Resampling.LANCZOS
-    )
-
     # Preprocess exactly like the training pipeline
-    image_array = np.array(
-        image,
-        dtype=np.float32
-    )
+    with closing(image.resize((160, 160), Image.Resampling.LANCZOS)) as resized:
+        image_array = np.array(resized, dtype=np.float32)
 
     import tensorflow as tf
     image_array = (
