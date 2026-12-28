@@ -17,6 +17,7 @@ export function apiErrorMessage(failure: ApiFailure): TranslationKey | null {
   switch (failure.kind) {
     case 'configuration': return 'connectionInvalid';
     case 'network': return 'apiNetwork';
+    case 'upload_file': return 'scanInvalidImage';
     case 'timeout': return 'apiTimeout';
     case 'cancelled': return null;
     case 'unexpected_response': return 'apiUnexpected';
