@@ -19,7 +19,38 @@ Connect the phone and laptop to the same local network. In Expo Go on Android, t
 
 ## API settings
 
-Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_BASE_URL` when connecting FastAPI in Phase 3C. Use the laptop's LAN address and backend port on a physical phone. Restart Metro after changing the variable. Profile validates the setting locally. Live API calls, weather, camera access, uploads, predictions and assistant replies await later integration. Expo public variables are bundled into the app. Keep credentials in the backend environment.
+Copy `.env.example` to `mobile/.env` and set `EXPO_PUBLIC_API_BASE_URL` to `http://<laptop-wifi-ip>:8000` for local development or to the API's HTTPS URL for a deployment. The app accepts IPv4 addresses and DNS hostnames, with an optional path prefix. `mobile/.env` is ignored by Git. Restart Metro after changing the URL. Expo bundles `EXPO_PUBLIC_` variables into the app. Keep keys such as `GROQ_API_KEY` in the backend environment.
+
+Profile checks `GET /health` when its connection card mounts. Use **Check connection again** or **Retry connection** to refresh the result. A healthy response can report `disease_model: "not_loaded"` because that model loads on its first scan. If the crop model is unavailable, the card still shows that FastAPI is reachable. Weather, camera access, uploads, predictions and assistant replies are planned for later integration.
+
+## Phase 3C Android connectivity test
+
+Connect the phone and laptop to the same trusted Wi-Fi or personal hotspot. In PowerShell, run `ipconfig` and find the active Wi-Fi adapter's IPv4 address. On the phone, `localhost` refers to the phone itself. The laptop's Wi-Fi address tells the phone where FastAPI actually runs.
+
+From the repository root, start one FastAPI worker bound to the Wi-Fi IPv4 address. Save the same address and port in `mobile/.env`.
+
+```powershell
+$backendIp = Read-Host 'Enter the laptop Wi-Fi IPv4 address from ipconfig'
+.\backend\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --host $backendIp --port 8000 --workers 1
+```
+
+In a second PowerShell window, start Metro on the LAN from the repository root. The setup section above configures the same Node runtime and installs dependencies when needed.
+
+```powershell
+$mobileNode = (Resolve-Path '.venv/agrismart-tools/node-v22.16.0-win-x64').Path
+$env:Path = "$mobileNode;$env:Path"
+Set-Location mobile
+npm.cmd start -- --port 8081
+```
+
+1. On the laptop, open `http://<laptop-wifi-ip>:8000/health` or use `Invoke-RestMethod` with that URL. Expect JSON with `status`, `crop_model` and `disease_model`.
+2. Open the same URL in the Android browser. If the laptop works and the phone cannot reach it, check Wi-Fi membership, hotspot client isolation and existing Windows Firewall rules. Keep Windows Firewall enabled and get approval before changing any rules.
+3. Open Expo Go and scan Metro's QR code. Open **Profile** and confirm it shows that the server is connected.
+4. In the FastAPI window, press **Ctrl+C** and leave Metro running. In Profile, tap **Check connection again**. Expect a connection error or timeout.
+5. Run the same Uvicorn command in the FastAPI window. In Profile, tap **Retry connection**. Expect the app to show that the server is connected again.
+6. In Profile, switch to Telugu and Hindi and repeat the connection check with FastAPI running and stopped. Check the status, error message and retry label in each language. Put FastAPI back online after the test.
+
+Keep both Metro and FastAPI running during normal Expo Go testing. Keep the LAN services on the trusted network and avoid router port forwarding.
 
 ## Android smoke test
 
@@ -28,7 +59,7 @@ Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_BASE_URL` when connecting
 3. On Assistant, pick a suggested question, edit the draft and hide the keyboard with Android Back. Sending is disabled. On Scan, capture and upload are disabled and the analysis displays an unavailable state. Weather and prediction records should also show their pending states.
 4. From Home, visit Crops and then Scan. Press Android Back to return to Crops and then Home.
 
-Language preferences use AsyncStorage with English as the default and fallback. Telugu and Hindi are draft interface translations awaiting fluent-speaker review, especially agricultural terms. Assistant responses are outside this translation scope.
+Language preferences use AsyncStorage with English as the default and fallback. Telugu and Hindi are draft interface translations awaiting fluent-speaker review, including the new connection and retry copy, the distinction between network and server errors, and existing agricultural terms. Assistant responses are outside this translation scope.
 
 ## Checks
 
@@ -37,8 +68,11 @@ npx.cmd expo install --check
 npx.cmd expo-doctor
 npm.cmd run typecheck
 npm.cmd run lint
+npm.cmd test
 npx.cmd expo export --platform android
 ```
+
+The mobile tests mock `fetch` with Node's built-in test runner and do not contact provider APIs. The active mobile contract is `HealthResponse` in `src/api/health.ts`. `src/api/client.ts` provides typed decoding for GET, JSON POST and FormData POST, a 10-second default timeout that endpoints can override, and cancellation. It preserves HTTP status and `Retry-After` while discarding backend error text. The Profile health check uses five seconds and retries on user action only. The full set of 14 server routes is described in the [backend API reference](../documentation/BACKEND_API_DOCUMENTATION.md).
 
 ## npm audit notes
 
@@ -66,6 +100,9 @@ The versions in this chain are retained for Phase 3B. Any remediation should be 
 | `src/constants/theme.ts`, `services.ts` | Design tokens and shared crop-service definitions |
 | `src/i18n/en.ts`, `te.ts`, `hi.ts`, `language.tsx` | Typed interface dictionaries, English fallback and persisted language state |
 | `src/config/api.ts` | Validates and normalizes the public FastAPI base URL |
+| `src/api/client.ts`, `health.ts`, `error-message.ts` | Fetch transport, typed health check and safe error translation keys |
+| `src/components/backend-connection.tsx` | Profile connection status and manual check action |
+| `tests/api.test.mjs` | Mocked client and connection contract tests |
 | `assets/images/rice-terraces.jpg` | Bundled welcome image |
 | `LICENSE`, `README.md` | Expo template license and mobile setup guide |
 

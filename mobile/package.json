@@ -25,6 +25,7 @@
   },
   "scripts": {
     "start": "expo start --go --lan",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/api.test.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint"
   },
