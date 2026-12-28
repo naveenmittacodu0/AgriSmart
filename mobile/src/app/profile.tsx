@@ -2,19 +2,13 @@ import Constants from 'expo-constants';
 import { useLocalSearchParams } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { BackendConnection } from '@/components/backend-connection';
 import { AppIcon } from '@/components/icon';
 import { Screen } from '@/components/screen';
 import { StatusCard } from '@/components/status-card';
 import { FeatureRow, PageHeading, SectionTitle } from '@/components/ui';
-import { apiConfiguration } from '@/config/api';
 import { colors, iconSize, radius, space, surface, touchTarget, type } from '@/constants/theme';
 import { languageOptions, useLanguage } from '@/i18n/language';
-
-const connectionMessages = {
-  configured: 'connectionConfigured',
-  invalid: 'connectionInvalid',
-  missing: 'connectionMissing',
-} as const;
 
 export default function ProfileScreen() {
   const { t, language, ready, error, selectLanguage } = useLanguage();
@@ -65,12 +59,7 @@ export default function ProfileScreen() {
         )}
       </View>
 
-      <StatusCard
-        icon="plug"
-        title={t('connection')}
-        description={t(connectionMessages[apiConfiguration.status])}
-        tone={apiConfiguration.status === 'invalid' ? 'error' : 'neutral'}
-      />
+      <BackendConnection />
       {!showRecordsFirst && records}
 
       <View style={styles.section}>

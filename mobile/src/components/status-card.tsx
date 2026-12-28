@@ -15,7 +15,7 @@ export function StatusCard({
   const color = tone === 'error' ? colors.danger : colors.ink;
   return (
     <View
-      accessibilityLiveRegion={tone === 'error' ? 'polite' : undefined}
+      accessibilityLiveRegion="polite"
       accessibilityState={{ busy: tone === 'loading' }}
       style={[styles.card, tone === 'warning' && styles.warning, tone === 'error' && styles.error]}>
       {tone === 'loading'
