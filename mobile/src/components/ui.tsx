@@ -61,7 +61,7 @@ export function FeatureRow({
 }
 
 export function ActionButton({
-  label, accessibilityLabel, icon, onPress, disabled = false, expand = false,
+  label, accessibilityLabel, icon, onPress, disabled = false, expand = false, primary = false,
 }: {
   label: string;
   accessibilityLabel?: string;
@@ -69,6 +69,7 @@ export function ActionButton({
   onPress?: () => void;
   disabled?: boolean;
   expand?: boolean;
+  primary?: boolean;
 }) {
   return (
     <Pressable
@@ -78,11 +79,11 @@ export function ActionButton({
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
-        styles.button, expand && styles.expand,
+        styles.button, expand && styles.expand, primary && !disabled && styles.primaryButton,
         disabled && styles.disabled, pressed && styles.pressed,
       ]}>
-      {icon && <AppIcon name={icon} size={iconSize.sm} color={colors.muted} />}
-      <Text style={styles.buttonLabel}>{label}</Text>
+      {icon && <AppIcon name={icon} size={iconSize.sm} color={primary && !disabled ? colors.surface : colors.muted} />}
+      <Text style={[styles.buttonLabel, primary && !disabled && styles.primaryLabel]}>{label}</Text>
     </Pressable>
   );
 }
@@ -125,6 +126,8 @@ const styles = StyleSheet.create({
     padding: space.sm,
   },
   expand: { flexGrow: 1, flexBasis: 138 },
+  primaryButton: { backgroundColor: colors.forest, borderColor: colors.forest },
+  primaryLabel: { color: colors.surface },
   disabled: { backgroundColor: colors.sageTint, borderColor: colors.outline },
   pressed: { opacity: 0.75 },
   buttonLabel: { ...type.label, flexShrink: 1, color: colors.ink, textAlign: 'center' },

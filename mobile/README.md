@@ -21,7 +21,7 @@ Connect the phone and laptop to the same local network. In Expo Go on Android, t
 
 Copy `.env.example` to `mobile/.env` and set `EXPO_PUBLIC_API_BASE_URL` to `http://<laptop-wifi-ip>:8000` for local development or to the API's HTTPS URL for a deployment. The app accepts IPv4 addresses and DNS hostnames, with an optional path prefix. `mobile/.env` is ignored by Git. Restart Metro after changing the URL. Expo bundles `EXPO_PUBLIC_` variables into the app. Keep keys such as `GROQ_API_KEY` in the backend environment.
 
-Profile checks `GET /health` when its connection card mounts. Use **Check connection again** or **Retry connection** to refresh the result. A healthy response can report `disease_model: "not_loaded"` because that model loads on its first scan. If the crop model is unavailable, the card still shows that FastAPI is reachable. Weather, camera access, uploads, predictions and assistant replies are planned for later integration.
+Profile checks `GET /health` when its connection card mounts. Use **Check connection again** or **Retry connection** to refresh the result. A healthy response can report `disease_model: "not_loaded"` because that model loads on its first scan. If the crop model is unavailable, the card still shows that FastAPI is reachable. Weather, camera access, disease detection and assistant replies are planned for later integration.
 
 ## Phase 3C Android connectivity test
 
@@ -52,9 +52,35 @@ npm.cmd start -- --port 8081
 
 Keep both Metro and FastAPI running during normal Expo Go testing. Keep the LAN services on the trusted network and avoid router port forwarding.
 
+## Phase 4A crop recommendation
+
+Open **Crop recommendation** from Home or Crops. The form sends seven JSON numbers to `POST /recommend-crop`. The backend reads the original Random Forest artifact and returns the recommended crop ID, a confidence percentage and ranked crop IDs with their percentages. The mobile result records the exact submitted values and localizes crop labels separately from those IDs.
+
+- `N`, `P`, `K` and `rainfall` must be at least zero. `temperature` accepts −50 to 70, `humidity` 0 to 100 and `ph` 0 to 14. All seven fields are required.
+- Temperature and humidity use the existing web form's °C and percent labels. The repository's crop training files leave NPK units, the rainfall unit and the rainfall measurement period unspecified. Use inputs comparable to the dataset. The app sends the entered values directly to the backend.
+- The form accepts decimal dots or commas and Telugu, Devanagari or ASCII digits. Enter values without thousands separators. **Reset form** clears the values and result. A pending request can be cancelled or abandoned by leaving the screen. A cancelled request may already have reached the server.
+- The displayed model score describes the forest's output for the submitted row. It cannot establish correct predictions, field suitability or expected yield. The smoke-test example checks app and API agreement on an existing dataset row. Measuring accuracy requires independent data.
+
+### Android crop smoke test
+
+1. With both services running, open the form from Home and confirm the same screen also opens from Crops.
+2. Use the first rice row from `datasets/Crop_recommendation.csv`, rounded to two decimal places for entry. Enter N `90`, P `42`, K `43`, temperature `20.88`, humidity `82`, pH `6.5`, and rainfall `202.94`. Submit and compare the displayed result and submitted values to the direct endpoint response.
+
+   ```powershell
+   $backendIp = Read-Host 'Enter the laptop Wi-Fi IPv4 address from ipconfig'
+   $inputJson = '{"N":90,"P":42,"K":43,"temperature":20.88,"humidity":82,"ph":6.5,"rainfall":202.94}'
+   Invoke-RestMethod -Method Post -Uri "http://${backendIp}:8000/recommend-crop" -ContentType 'application/json' -Body $inputJson |
+       ConvertTo-Json -Depth 4
+   ```
+
+   The existing artifact returned rice `93.5%`, jute `6.5%`, and watermelon `0%` for those exact values.
+3. Enter pH `15` or clear a required field and submit. Check that the form marks the field and keeps the other values. Restore pH `6.5` and submit again.
+4. With Metro still running, stop FastAPI briefly and submit the valid values. Expect a network error or timeout. Restart FastAPI and submit again to confirm recovery.
+5. In Profile, switch to Telugu and Hindi. Check field labels, validation messages, crop labels and confidence text. The new Telugu and Hindi agricultural wording and crop names warrant fluent-speaker review. For Telugu, jute and moth beans use English display names pending review. Unknown crop IDs use the API value as their display fallback.
+
 ## Android smoke test
 
-1. Open Home, Crops, Scan, Assistant and Profile. Use Crop Recommendation, Fertilizer Advisory, Historical Crop Yield and the records shortcuts from Home. The related service or record is highlighted on its destination tab.
+1. Open Home, Crops, Scan, Assistant and Profile. Verify that Crop Recommendation opens its form directly. Use Fertilizer Advisory, Historical Crop Yield and the records shortcuts from Home and confirm that each highlights the related entry on its destination tab.
 2. Use the language button in the Home header or Radio choices in Profile to switch among English, Telugu and Hindi. Read the tab labels, headings, buttons and statuses in each language. Fully close the project and reopen it to check that the last language is restored. Repeat the check with a larger Android system font.
 3. On Assistant, pick a suggested question, edit the draft and hide the keyboard with Android Back. Sending is disabled. On Scan, capture and upload are disabled and the analysis displays an unavailable state. Weather and prediction records should also show their pending states.
 4. From Home, visit Crops and then Scan. Press Android Back to return to Crops and then Home.
@@ -72,7 +98,7 @@ npm.cmd test
 npx.cmd expo export --platform android
 ```
 
-The mobile tests mock `fetch` with Node's built-in test runner and do not contact provider APIs. The active mobile contract is `HealthResponse` in `src/api/health.ts`. `src/api/client.ts` provides typed decoding for GET, JSON POST and FormData POST, a 10-second default timeout that endpoints can override, and cancellation. It preserves HTTP status and `Retry-After` while discarding backend error text. The Profile health check uses five seconds and retries on user action only. The full set of 14 server routes is described in the [backend API reference](../documentation/BACKEND_API_DOCUMENTATION.md).
+The mobile tests mock `fetch` with Node's built-in test runner and do not contact provider APIs. `src/api/health.ts` defines `HealthResponse`, and `src/api/crop-recommendation.ts` defines the crop request and response contracts. `src/api/client.ts` provides typed decoding for GET, JSON POST and FormData POST, a 10-second default timeout and cancellation. It preserves HTTP status and `Retry-After` while discarding backend error text. The Profile health check uses five seconds and the crop request uses the default ten seconds. Both repeat on user action. The full set of 14 server routes is described in the [backend API reference](../documentation/BACKEND_API_DOCUMENTATION.md).
 
 ## npm audit notes
 
@@ -103,6 +129,9 @@ The versions in this chain are retained for Phase 3B. Any remediation should be 
 | `src/api/client.ts`, `health.ts`, `error-message.ts` | Fetch transport, typed health check and safe error translation keys |
 | `src/components/backend-connection.tsx` | Profile connection status and manual check action |
 | `tests/api.test.mjs` | Mocked client and connection contract tests |
+| `src/app/crop-recommendation.tsx`, `src/features/crop-recommendation/` | Input screen, form validation, request lifecycle and prediction presentation |
+| `src/api/crop-recommendation.ts`, `src/i18n/crop-names.ts` | Crop endpoint contracts and localized crop display labels |
+| `tests/crop-recommendation.test.mjs` | Form, transport, result contract, concurrency and localization tests |
 | `assets/images/rice-terraces.jpg` | Bundled welcome image |
 | `LICENSE`, `README.md` | Expo template license and mobile setup guide |
 

@@ -1,17 +1,20 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef } from 'react';
-import type { ComponentRef, PropsWithChildren } from 'react';
+import type { ComponentRef, PropsWithChildren, RefObject } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, space } from '@/constants/theme';
 
-export function Screen({ children, resetOnFocus = false }: PropsWithChildren<{ resetOnFocus?: boolean }>) {
-  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+type ScreenProps = PropsWithChildren<{ resetOnFocus?: boolean; scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null> }>;
+
+export function Screen({ children, resetOnFocus = false, scrollRef }: ScreenProps) {
+  const internalScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scroll = scrollRef ?? internalScroll;
 
   useFocusEffect(useCallback(() => {
     if (resetOnFocus) scroll.current?.scrollTo({ y: 0, animated: false });
-  }, [resetOnFocus]));
+  }, [resetOnFocus, scroll]));
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
