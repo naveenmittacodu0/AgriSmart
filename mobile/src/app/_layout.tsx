@@ -58,6 +58,7 @@ function LocalizedTabs() {
           }}
         />
       ))}
+      <Tabs.Screen name="crop-recommendation" options={{ href: null, title: t('cropRecommendation') }} />
     </Tabs>
   );
 }

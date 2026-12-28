@@ -1,7 +1,6 @@
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 
 import { Screen } from '@/components/screen';
-import { StatusCard } from '@/components/status-card';
 import { FeatureRow, PageHeading } from '@/components/ui';
 import { isServiceId, serviceOrder, services } from '@/constants/services';
 import { useLanguage } from '@/i18n/language';
@@ -16,7 +15,6 @@ export default function CropsScreen() {
   return (
     <Screen key={service} resetOnFocus>
       <PageHeading title={t('cropsTitle')} description={t('cropsIntro')} />
-      <StatusCard title={t('needsConnection')} description={t('needsConnectionBody')} icon="plug" />
       {ordered.map((id) => {
         const { label, description, icon } = services[id];
         return (
@@ -25,7 +23,8 @@ export default function CropsScreen() {
             icon={icon}
             title={t(label)}
             description={t(description)}
-            status={t('unavailable')}
+            status={id === 'crop' ? undefined : t('unavailable')}
+            onPress={id === 'crop' ? () => router.navigate('/crop-recommendation') : undefined}
             highlighted={id === service}
           />
         );

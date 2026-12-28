@@ -9,11 +9,11 @@ import { services } from '@/constants/services';
 import { colors, iconSize, radius, shadow, space, surface, type } from '@/constants/theme';
 import { languageOptions, useLanguage } from '@/i18n/language';
 
-const cropLink = (service: 'crop' | 'fertilizer' | 'irrigation' | 'yield') =>
+const cropLink = (service: 'fertilizer' | 'irrigation' | 'yield') =>
   () => router.navigate({ pathname: '/crops', params: { service } });
 
 const shortcuts = [
-  { ...services.crop, open: cropLink('crop') },
+  { ...services.crop, open: () => router.navigate('/crop-recommendation') },
   { label: 'scanTitle', icon: 'scan', open: () => router.navigate('/scan') },
   { ...services.fertilizer, open: cropLink('fertilizer') },
   { ...services.irrigation, open: cropLink('irrigation') },
