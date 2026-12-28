@@ -1,7 +1,7 @@
 import { apiConfiguration } from '../config/api.ts';
 
 export type ApiFailure =
-  | { kind: 'configuration' | 'network' | 'timeout' | 'cancelled' | 'unexpected_response' }
+  | { kind: 'configuration' | 'network' | 'timeout' | 'cancelled' | 'unexpected_response' | 'upload_file' }
   | { kind: 'http'; status: number; detailKind: 'message' | 'validation' | null; retryAfterMs: number | null };
 
 export class ApiError extends Error {

@@ -21,7 +21,7 @@ Connect the phone and laptop to the same local network. In Expo Go on Android, t
 
 Copy `.env.example` to `mobile/.env` and set `EXPO_PUBLIC_API_BASE_URL` to `http://<laptop-wifi-ip>:8000` for local development or to the API's HTTPS URL for a deployment. The app accepts IPv4 addresses and DNS hostnames, with an optional path prefix. `mobile/.env` is ignored by Git. Restart Metro after changing the URL. Expo bundles `EXPO_PUBLIC_` variables into the app. Keep keys such as `GROQ_API_KEY` in the backend environment.
 
-Profile checks `GET /health` when its connection card mounts. Use **Check connection again** or **Retry connection** to refresh the result. A healthy response can report `disease_model: "not_loaded"` because that model loads on its first scan. If the crop model is unavailable, the card still shows that FastAPI is reachable. Weather, camera access, disease detection and assistant replies are planned for later integration.
+Profile checks `GET /health` when its connection card mounts. Use **Check connection again** or **Retry connection** to refresh the result. A healthy response can report `disease_model: "not_loaded"` because that model loads on its first scan. If the crop model is unavailable, the card still shows that FastAPI is reachable. Weather and assistant replies are planned for later integration.
 
 ## Phase 3C Android connectivity test
 
@@ -78,11 +78,50 @@ Open **Crop recommendation** from Home or Crops. The form sends seven JSON numbe
 4. With Metro still running, stop FastAPI briefly and submit the valid values. Expect a network error or timeout. Restart FastAPI and submit again to confirm recovery.
 5. In Profile, switch to Telugu and Hindi. Check field labels, validation messages, crop labels and confidence text. The new Telugu and Hindi agricultural wording and crop names warrant fluent-speaker review. For Telugu, jute and moth beans use English display names pending review. Unknown crop IDs use the API value as their display fallback.
 
+## Phase 4B leaf scan
+
+Scan uses SDK 58's `expo-image-picker` for camera capture and the system photo picker. Camera capture requests permission. Gallery selection grants access to the chosen photo through the system picker. Both flows show a preview before uploading. You can select a different photo, remove it, cancel an active analysis or clear a result to start another scan.
+
+The app checks the image header, file size and dimensions. Use a single-frame JPEG, PNG or WebP no larger than 10 MiB, 8,000 pixels on either side and 24 million pixels total. On Android, the picker copies the original supported photo with editing off and maximum quality. The app passes a file-backed part with a byte reader, filename and MIME type to Expo SDK 58's `fetch` under the field `file`. Expo reads the part when it builds the multipart body and generates the boundary. FastAPI verifies the full file and applies its configured security limits. The original file can include camera metadata, so select a photo you are comfortable sending to the configured backend.
+
+`POST /detect-disease` returns `success`, `predicted_disease`, `confidence` and `top_predictions`, where each ranked entry contains `disease` and `confidence`. The client allows 90 seconds for upload and inference to account for cold CPU model loading. Cancel stops the app waiting. A server job already running can finish, and a subsequent request can get a busy response. The app honors `Retry-After` before enabling a manual retry.
+
+### Expo Go upload fix
+
+Expo SDK 58 installs Expo's `fetch` as the native global by default. The earlier Scan implementation appended a React Native `{ uri, name, type }` object to `FormData`. Expo's multipart serializer rejected that URI object with `Unsupported FormDataPart implementation` before making an HTTP request. The shared client converted the exception to its network-error state, so the phone showed a connectivity message and FastAPI had no upload to log.
+
+The corrected part provides a lazy `bytes()` reader from Expo FileSystem, with a filename and MIME type derived from the validated photo. Expo reads the original bytes and generates the multipart boundary. The server still receives exactly one field named `file`. A cached photo that becomes unreadable now shows a photo-specific error. The [Expo SDK fetch reference](https://docs.expo.dev/versions/latest/sdk/expo/#expofetch-api) covers which fetch implementation Expo installs.
+
+The confidence score describes the classifier's preference among its 38 trained labels. A plant-health specialist needs additional evidence to diagnose a disease or assess its severity. The result keeps the original class ID alongside the localized label. The Telugu and Hindi scan instructions and crop and disease names warrant fluent-speaker review. Specialized disease terms without a reliable translation use standardized English display names. The Scan screen lists segmentation, severity, Grad-CAM and treatment as planned features.
+
+### Android verification status
+
+On a physical Android device in Expo Go, the corrected upload displayed a real model prediction and its confidence. FastAPI logged two mobile `POST /detect-disease` requests with HTTP 200. The laptop integration check also sent the same licensed JPEG bytes through Expo's multipart serializer and directly to FastAPI, with identical responses.
+
+The device checklist still includes camera capture, permission denial, changing or removing a preview, cancelling the pickers or an analysis, a byte-for-byte phone-to-direct comparison, backend downtime and recovery, language rendering, and Android navigation during analysis. The verified sample predictions check integration. Independent accuracy requires a separate evaluation.
+
+### Physical Android checklist
+
+1. Start or keep running FastAPI and Metro using the LAN commands above. Reload the project in Expo Go and open **Scan** using both the bottom tab and the Home shortcut.
+2. Tap **Take photo**, grant camera permission, and photograph one clear leaf. Verify the preview and the **Remove photo** action.
+3. Tap **Choose image**, select a supported photo, verify the preview and tap **Analyze leaf**. Check the crop, predicted condition, confidence, two ranked alternatives and selected image. Use **Analyze another image** to reset the screen.
+4. For a byte-matched comparison, use the original, unedited image on both devices. The local test used Dwight Sipler's *Early blight on tomato leaves* under [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/). Download **Original file** from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Early_blight_on_tomato_leaves_(7871930010).jpg) or copy `mobile/.expo/phase4b-leaf.jpg` to the phone as a file. Select that file from the gallery. The verified original is 3,591,091 bytes with SHA-256 `F356736FC8203EF031BF6FFEA824E2C68B6D91EDF6E385D92A99F5E7B3544DB8`.
+
+   ```powershell
+   $backendIp = Read-Host 'Enter the laptop Wi-Fi IPv4 address from ipconfig'
+   curl.exe --fail --show-error -F 'file=@mobile/.expo/phase4b-leaf.jpg;type=image/jpeg' "http://${backendIp}:8000/detect-disease"
+   ```
+
+   The saved model returned `Tomato___Late_blight` at `83.48%`, `Tomato___Early_blight` at `4.26%`, and `Pepper,_bell___Bacterial_spot` at `2.85%`. The source title and top model class differ. This comparison verifies the upload and display path.
+5. Deny the camera permission in Expo Go or in Android settings. Verify the explanation and gallery fallback. Open the camera and gallery again and cancel each; the existing selection should stay intact.
+6. With Expo Go already open and Metro still running, stop FastAPI briefly and analyze a valid leaf image. Expect a network error or timeout. Restart FastAPI, resubmit, and try cancelling an active analysis if it takes long enough.
+7. Switch between English, Telugu and Hindi in Profile. Return to Scan to check the instructions, buttons, labels and result. Check Android Back in the picker, and switch tabs during analysis to confirm that returning to Scan gives a usable state.
+
 ## Android smoke test
 
 1. Open Home, Crops, Scan, Assistant and Profile. Verify that Crop Recommendation opens its form directly. Use Fertilizer Advisory, Historical Crop Yield and the records shortcuts from Home and confirm that each highlights the related entry on its destination tab.
 2. Use the language button in the Home header or Radio choices in Profile to switch among English, Telugu and Hindi. Read the tab labels, headings, buttons and statuses in each language. Fully close the project and reopen it to check that the last language is restored. Repeat the check with a larger Android system font.
-3. On Assistant, pick a suggested question, edit the draft and hide the keyboard with Android Back. Sending is disabled. On Scan, capture and upload are disabled and the analysis displays an unavailable state. Weather and prediction records should also show their pending states.
+3. On Assistant, pick a suggested question, edit the draft and hide the keyboard with Android Back. Sending is disabled. For camera and gallery checks, follow the Phase 4B checklist. Weather and prediction records should show their pending states.
 4. From Home, visit Crops and then Scan. Press Android Back to return to Crops and then Home.
 
 Language preferences use AsyncStorage with English as the default and fallback. Telugu and Hindi are draft interface translations awaiting fluent-speaker review, including the new connection and retry copy, the distinction between network and server errors, and existing agricultural terms. Assistant responses are outside this translation scope.
@@ -132,6 +171,9 @@ The versions in this chain are retained for Phase 3B. Any remediation should be 
 | `src/app/crop-recommendation.tsx`, `src/features/crop-recommendation/` | Input screen, form validation, request lifecycle and prediction presentation |
 | `src/api/crop-recommendation.ts`, `src/i18n/crop-names.ts` | Crop endpoint contracts and localized crop display labels |
 | `tests/crop-recommendation.test.mjs` | Form, transport, result contract, concurrency and localization tests |
+| `src/app/scan.tsx`, `src/features/disease-detection/` | Capture and selection, validation, analysis state, and result display |
+| `src/api/disease-detection.ts`, `src/i18n/disease-names.ts` | Disease upload contract and class display labels |
+| `tests/disease-detection.test.mjs` | Image validation, multipart, timeout, cancellation, HTTP errors, and localization tests |
 | `assets/images/rice-terraces.jpg` | Bundled welcome image |
 | `LICENSE`, `README.md` | Expo template license and mobile setup guide |
 

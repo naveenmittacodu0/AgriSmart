@@ -6,7 +6,9 @@
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~58.1.5",
     "expo-constants": "~58.0.16",
+    "expo-file-system": "~58.0.18",
     "expo-font": "~58.0.12",
+    "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.18",
     "expo-router": "~58.1.2",
     "expo-status-bar": "~58.0.6",
@@ -25,7 +27,7 @@
   },
   "scripts": {
     "start": "expo start --go --lan",
-    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/api.test.mjs tests/crop-recommendation.test.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/api.test.mjs tests/crop-recommendation.test.mjs tests/disease-detection.test.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint"
   },
