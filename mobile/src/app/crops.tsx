@@ -17,14 +17,16 @@ export default function CropsScreen() {
       <PageHeading title={t('cropsTitle')} description={t('cropsIntro')} />
       {ordered.map((id) => {
         const { label, description, icon } = services[id];
+        const open = id === 'crop' ? () => router.navigate('/crop-recommendation')
+          : id === 'weather' ? () => router.navigate({ pathname: '/weather', params: { section: 'advisory' } }) : undefined;
         return (
           <FeatureRow
             key={id}
             icon={icon}
             title={t(label)}
             description={t(description)}
-            status={id === 'crop' ? undefined : t('unavailable')}
-            onPress={id === 'crop' ? () => router.navigate('/crop-recommendation') : undefined}
+            status={open ? undefined : t('unavailable')}
+            onPress={open}
             highlighted={id === service}
           />
         );

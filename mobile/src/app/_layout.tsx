@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppIcon } from '@/components/icon';
 import { colors, iconSize, touchTarget } from '@/constants/theme';
+import { WeatherProvider } from '@/features/weather/provider';
 import { LanguageProvider, useLanguage } from '@/i18n/language';
 
 const tabs = [
@@ -59,6 +60,7 @@ function LocalizedTabs() {
         />
       ))}
       <Tabs.Screen name="crop-recommendation" options={{ href: null, title: t('cropRecommendation') }} />
+      <Tabs.Screen name="weather" options={{ href: null, title: t('weatherAdvisory') }} />
     </Tabs>
   );
 }
@@ -67,7 +69,9 @@ export default function RootLayout() {
   return (
     <LanguageProvider>
       <StatusBar style="dark" />
-      <LocalizedTabs />
+      <WeatherProvider>
+        <LocalizedTabs />
+      </WeatherProvider>
     </LanguageProvider>
   );
 }
