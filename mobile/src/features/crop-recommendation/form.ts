@@ -2,6 +2,7 @@ import { ApiError } from '../../api/client.ts';
 import type { ApiFailure } from '../../api/client.ts';
 import { recommendCrop } from '../../api/crop-recommendation.ts';
 import type { CropRequest, CropResponse } from '../../api/crop-recommendation.ts';
+import { readDecimal } from '../../components/decimal-input.ts';
 import type { TranslationKey } from '../../i18n/en';
 
 type Field = keyof CropRequest;
@@ -27,17 +28,10 @@ export function validateCropInput(values: CropValues) {
   const input: CropRequest = { N: 0, P: 0, K: 0, temperature: 0, humidity: 0, ph: 0, rainfall: 0 };
 
   for (const field of cropFieldOrder) {
-    const raw = values[field].trim().replace(/[०-९౦-౯]/g, (digit) => {
-      const code = digit.charCodeAt(0);
-      return String(code - (code >= 0x0c66 ? 0x0c66 : 0x0966));
-    }).replace('−', '-').replace(',', '.');
-    const value = Number(raw);
     const { min, max } = cropFields[field];
-
-    if (!raw) errors[field] = 'required';
-    else if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) || !Number.isFinite(value)) errors[field] = 'number';
-    else if (value < min || (max !== undefined && value > max)) errors[field] = 'range';
-    else input[field] = value;
+    const parsed = readDecimal(values[field], min, max);
+    if (parsed.error) errors[field] = parsed.error;
+    else input[field] = parsed.value;
   }
 
   return Object.keys(errors).length > 0 ? { valid: false, errors } as const : { valid: true, input } as const;

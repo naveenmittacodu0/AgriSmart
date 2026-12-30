@@ -149,6 +149,7 @@ test('keeps the crop screen localization keys present and nonempty in all three 
   }
   assert.equal(cropDisplayName('rice', 'te'), 'వరి');
   assert.equal(cropDisplayName('rice', 'hi'), 'धान');
-  assert.equal(cropDisplayName('mothbeans', 'te'), 'Moth beans');
+  assert.equal(cropDisplayName('mothbeans', 'te'), 'మట్కీ');
+  assert.equal(cropDisplayName('jute', 'te'), 'జనపనార');
   assert.equal(cropDisplayName('future_crop_id', 'hi'), 'future_crop_id');
 });

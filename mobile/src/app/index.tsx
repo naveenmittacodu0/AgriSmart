@@ -9,15 +9,13 @@ import { colors, iconSize, radius, shadow, space, surface, type } from '@/consta
 import { WeatherSummary } from '@/features/weather/forecast';
 import { languageOptions, useLanguage } from '@/i18n/language';
 
-const cropLink = (service: 'fertilizer' | 'irrigation' | 'yield') =>
-  () => router.navigate({ pathname: '/crops', params: { service } });
-
 const shortcuts = [
   { ...services.crop, open: () => router.navigate('/crop-recommendation') },
   { label: 'scanTitle', icon: 'scan', open: () => router.navigate('/scan') },
-  { ...services.fertilizer, open: cropLink('fertilizer') },
-  { ...services.irrigation, open: cropLink('irrigation') },
-  { ...services.yield, open: cropLink('yield') },
+  { ...services.soil, open: () => router.navigate('/soil-advisory') },
+  { ...services.fertilizer, open: () => router.navigate('/soil-advisory') },
+  { ...services.irrigation, open: () => router.navigate('/irrigation-advisory') },
+  { ...services.yield, open: () => router.navigate({ pathname: '/crops', params: { service: 'yield' } }) },
   { label: 'assistantTitle', icon: 'assistant', open: () => router.navigate('/assistant') },
 ] as const;
 
@@ -68,7 +66,7 @@ export default function Dashboard() {
               onPress={open}
               style={({ pressed }) => [styles.shortcut, twoColumns && styles.half, pressed && styles.pressed]}>
               <View style={styles.shortcutTop}>
-                <IconTile icon={icon} accent={index === 1 || index === 4} />
+                <IconTile icon={icon} accent={index === 1 || label === services.yield.label} />
                 <AppIcon name="open" color={colors.muted} size={iconSize.sm} />
               </View>
               <Text style={styles.shortcutLabel}>{t(label)}</Text>

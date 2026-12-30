@@ -18,6 +18,8 @@ export default function CropsScreen() {
       {ordered.map((id) => {
         const { label, description, icon } = services[id];
         const open = id === 'crop' ? () => router.navigate('/crop-recommendation')
+          : id === 'soil' || id === 'fertilizer' ? () => router.navigate('/soil-advisory')
+          : id === 'irrigation' ? () => router.navigate('/irrigation-advisory')
           : id === 'weather' ? () => router.navigate({ pathname: '/weather', params: { section: 'advisory' } }) : undefined;
         return (
           <FeatureRow
