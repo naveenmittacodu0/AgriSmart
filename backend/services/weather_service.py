@@ -66,55 +66,56 @@ def _prune_weather_cooldowns_locked(now):
 
 def _request_json(url, timeout=8):
     request = Request(url, headers={"User-Agent": "AgriSmart/1.0 weather-advisory"})
+    provider = "Nominatim" if url.startswith("https://nominatim.openstreetmap.org/") else "Open-Meteo"
     started = perf_counter()
     try:
         with urlopen(request, timeout=timeout) as response:
             if response.status != 200:
                 duration_ms = round((perf_counter() - started) * 1000)
-                logger.warning("provider_request provider=Open-Meteo category=http_error status_code=%s duration_ms=%s", response.status, duration_ms)
+                logger.warning("provider_request provider=%s category=http_error status_code=%s duration_ms=%s", provider, response.status, duration_ms)
                 raise WeatherProviderError("Weather provider returned an unsuccessful response.")
             try:
                 data = json.loads(response.read().decode("utf-8"))
             except (json.JSONDecodeError, UnicodeDecodeError):
                 duration_ms = round((perf_counter() - started) * 1000)
-                logger.warning("provider_request provider=Open-Meteo category=invalid_json status_code=%s duration_ms=%s", response.status, duration_ms)
+                logger.warning("provider_request provider=%s category=invalid_json status_code=%s duration_ms=%s", provider, response.status, duration_ms)
                 raise WeatherProviderError("Weather provider returned invalid JSON.") from None
             if not isinstance(data, dict):
                 duration_ms = round((perf_counter() - started) * 1000)
-                logger.warning("provider_request provider=Open-Meteo category=invalid_json status_code=%s duration_ms=%s", response.status, duration_ms)
+                logger.warning("provider_request provider=%s category=invalid_json status_code=%s duration_ms=%s", provider, response.status, duration_ms)
                 raise WeatherProviderError("Weather provider returned an invalid response.")
             duration_ms = round((perf_counter() - started) * 1000)
-            logger.info("provider_request provider=Open-Meteo category=success status_code=%s duration_ms=%s", response.status, duration_ms)
+            logger.info("provider_request provider=%s category=success status_code=%s duration_ms=%s", provider, response.status, duration_ms)
             return data
     except HTTPError as error:
         duration_ms = round((perf_counter() - started) * 1000)
-        logger.warning("provider_request provider=Open-Meteo category=http_error status_code=%s duration_ms=%s", error.code, duration_ms)
+        logger.warning("provider_request provider=%s category=http_error status_code=%s duration_ms=%s", provider, error.code, duration_ms)
         retry_after = _parse_retry_after(error.headers.get("Retry-After") if error.headers else None) if error.code == 429 else None
         raise WeatherProviderError("Weather provider is temporarily unavailable.", status_code=error.code, retry_after_seconds=retry_after) from error
     except (TimeoutError, socket.timeout) as error:
         duration_ms = round((perf_counter() - started) * 1000)
-        logger.warning("provider_request provider=Open-Meteo category=timeout status_code=none duration_ms=%s", duration_ms)
+        logger.warning("provider_request provider=%s category=timeout status_code=none duration_ms=%s", provider, duration_ms)
         raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
     except URLError as error:
         duration_ms = round((perf_counter() - started) * 1000)
         category = "connection"
         if isinstance(error.reason, socket.gaierror):
             category = "dns"
-        logger.warning("provider_request provider=Open-Meteo category=%s status_code=none duration_ms=%s", category, duration_ms)
+        logger.warning("provider_request provider=%s category=%s status_code=none duration_ms=%s", provider, category, duration_ms)
         raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
     except OSError as error:
         duration_ms = round((perf_counter() - started) * 1000)
-        logger.warning("provider_request provider=Open-Meteo category=connection status_code=none duration_ms=%s", duration_ms)
+        logger.warning("provider_request provider=%s category=connection status_code=none duration_ms=%s", provider, duration_ms)
         raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
     except ValueError as error:
         duration_ms = round((perf_counter() - started) * 1000)
-        logger.warning("provider_request provider=Open-Meteo category=invalid_json status_code=none duration_ms=%s", duration_ms)
+        logger.warning("provider_request provider=%s category=invalid_json status_code=none duration_ms=%s", provider, duration_ms)
         raise WeatherProviderError("Weather provider returned invalid JSON.") from error
     except WeatherProviderError:
         raise
     except Exception as error:
         duration_ms = round((perf_counter() - started) * 1000)
-        logger.error("provider_request provider=Open-Meteo category=unexpected status_code=none duration_ms=%s error_type=%s", duration_ms, type(error).__name__)
+        logger.error("provider_request provider=%s category=unexpected status_code=none duration_ms=%s error_type=%s", provider, duration_ms, type(error).__name__)
         raise WeatherProviderError("Weather provider is temporarily unavailable.") from error
 
 
@@ -152,32 +153,53 @@ def search_locations(query):
 
 
 def reverse_geocode(latitude, longitude):
-    """Best-effort OSM reverse lookup; failures leave coordinates as the location label."""
+    """Resolve a nearby OSM place without retaining the original GPS fix."""
     global _last_reverse_call
-    key = ("reverse", round(float(latitude), 2), round(float(longitude), 2))
-    now = monotonic()
-    with _cache_lock:
-        item = _cache.get(key)
-        if item and now - item[0] < GEOCODE_TTL_SECONDS:
-            return {**item[1], "latitude": latitude, "longitude": longitude}
-    try:
-        with _reverse_lock:
+    key = ("reverse", round(latitude, 3), round(longitude, 3))
+    coordinates = {"latitude": latitude, "longitude": longitude}
+    with _reverse_lock:
+        with _cache_lock:
+            item = _cache.get(key)
+            if item and monotonic() - item[0] < GEOCODE_TTL_SECONDS:
+                return {**item[1], **coordinates}
+        try:
             wait_for = 1.05 - (monotonic() - _last_reverse_call)
             if wait_for > 0:
                 sleep(wait_for)
             _last_reverse_call = monotonic()
-            params = urlencode({"format": "jsonv2", "lat": latitude, "lon": longitude, "zoom": 10, "addressdetails": 1})
+            params = urlencode({"format": "jsonv2", "lat": key[1], "lon": key[2], "zoom": 16, "addressdetails": 1})
             data = _request_json(f"https://nominatim.openstreetmap.org/reverse?{params}")
-        address = data.get("address", {})
+        except WeatherProviderError as error:
+            status = "not_found" if error.status_code == 404 else "provider_unavailable"
+            return {**coordinates, "name": None, "admin1": None, "country": None,
+                    "source": "coordinates", "lookup_status": status}
+
+        address = data.get("address")
         if not isinstance(address, dict):
             address = {}
-        name = next((address.get(part) for part in ("city", "town", "village", "municipality", "county", "state") if address.get(part)), None)
-        result = {"name": name, "admin1": address.get("state"), "country": address.get("country"), "source": "OpenStreetMap" if name else "coordinates"}
-    except WeatherProviderError:
-        result = {"name": None, "admin1": None, "country": None, "source": "coordinates"}
-    with _cache_lock:
-        _cache[key] = (monotonic(), result)
-    return {**result, "latitude": latitude, "longitude": longitude}
+
+        def first(*parts):
+            for part in parts:
+                value = address.get(part)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+            return None
+
+        village = first("village", "hamlet")
+        town = first("town")
+        locality = first("locality", "neighbourhood", "quarter", "suburb", "city_district", "isolated_dwelling")
+        city = first("city", "municipality")
+        district = first("district", "state_district", "county")
+        state = first("state")
+        country = first("country")
+        name = village or locality or town or city or district or state or country
+        result = {"name": name, "village": village, "town": town, "locality": locality,
+                  "city": city, "district": district, "state": state, "admin1": state, "country": country,
+                  "source": "OpenStreetMap" if name else "coordinates",
+                  "lookup_status": "resolved" if name else "not_found"}
+        with _cache_lock:
+            _cache[key] = (monotonic(), result)
+        return {**result, **coordinates}
 
 
 def _weather_url(latitude, longitude):

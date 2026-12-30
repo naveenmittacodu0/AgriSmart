@@ -3,10 +3,10 @@ import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'r
 
 import { AppIcon } from '@/components/icon';
 import { Screen } from '@/components/screen';
-import { StatusCard } from '@/components/status-card';
 import { ActionButton, FeatureRow, IconTile, SectionTitle } from '@/components/ui';
 import { services } from '@/constants/services';
 import { colors, iconSize, radius, shadow, space, surface, type } from '@/constants/theme';
+import { WeatherSummary } from '@/features/weather/forecast';
 import { languageOptions, useLanguage } from '@/i18n/language';
 
 const cropLink = (service: 'fertilizer' | 'irrigation' | 'yield') =>
@@ -56,7 +56,7 @@ export default function Dashboard() {
         </View>
       </View>
 
-      <StatusCard title={t('weather')} description={t('weatherUnavailable')} icon="weather" />
+      <WeatherSummary />
 
       <View style={styles.section}>
         <SectionTitle>{t('tools')}</SectionTitle>

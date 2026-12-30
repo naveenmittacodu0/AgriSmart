@@ -10,6 +10,8 @@
     "expo-font": "~58.0.12",
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.18",
+    "expo-location": "~58.0.24",
+    "expo-network": "~58.0.6",
     "expo-router": "~58.1.2",
     "expo-status-bar": "~58.0.6",
     "expo-symbols": "~58.0.5",
@@ -27,7 +29,7 @@
   },
   "scripts": {
     "start": "expo start --go --lan",
-    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/api.test.mjs tests/crop-recommendation.test.mjs tests/disease-detection.test.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/api.test.mjs tests/crop-recommendation.test.mjs tests/disease-detection.test.mjs tests/weather.test.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint"
   },

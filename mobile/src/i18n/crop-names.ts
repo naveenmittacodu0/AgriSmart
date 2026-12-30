@@ -25,6 +25,8 @@ const names: Readonly<Record<string, CropDisplayNames>> = {
   watermelon: { en: 'Watermelon', te: 'పుచ్చకాయ', hi: 'तरबूज' },
 };
 
+export const cropIdentifiers = Object.keys(names);
+
 export function cropDisplayName(identifier: string, language: keyof CropDisplayNames) {
   const crop = Object.hasOwn(names, identifier) ? names[identifier] : undefined;
   return crop?.[language] ?? crop?.en ?? identifier;

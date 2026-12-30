@@ -21,7 +21,7 @@ Connect the phone and laptop to the same local network. In Expo Go on Android, t
 
 Copy `.env.example` to `mobile/.env` and set `EXPO_PUBLIC_API_BASE_URL` to `http://<laptop-wifi-ip>:8000` for local development or to the API's HTTPS URL for a deployment. The app accepts IPv4 addresses and DNS hostnames, with an optional path prefix. `mobile/.env` is ignored by Git. Restart Metro after changing the URL. Expo bundles `EXPO_PUBLIC_` variables into the app. Keep keys such as `GROQ_API_KEY` in the backend environment.
 
-Profile checks `GET /health` when its connection card mounts. Use **Check connection again** or **Retry connection** to refresh the result. A healthy response can report `disease_model: "not_loaded"` because that model loads on its first scan. If the crop model is unavailable, the card still shows that FastAPI is reachable. Weather and assistant replies are planned for later integration.
+Profile checks `GET /health` when its connection card mounts. Use **Check connection again** or **Retry connection** to refresh the result. A healthy response can report `disease_model: "not_loaded"` because that model loads on its first scan. If the crop model is unavailable, the card still shows that FastAPI is reachable. Assistant replies are planned for later integration.
 
 ## Phase 3C Android connectivity test
 
@@ -51,6 +51,8 @@ npm.cmd start -- --port 8081
 6. In Profile, switch to Telugu and Hindi and repeat the connection check with FastAPI running and stopped. Check the status, error message and retry label in each language. Put FastAPI back online after the test.
 
 Keep both Metro and FastAPI running during normal Expo Go testing. Keep the LAN services on the trusted network and avoid router port forwarding.
+
+Expo Go runs on the phone. Metro runs in a Node.js process that serves the development bundle, and FastAPI runs in a separate Python/Uvicorn process that handles API calls. Closing VS Code leaves both services available if you started them in standalone PowerShell windows or they are otherwise still running. Closing the terminal that owns either process, pressing **Ctrl+C**, or putting the laptop to sleep can interrupt that connection. Start the two commands above in separate PowerShell windows for testing with the editor closed. [Expo development server documentation](https://docs.expo.dev/troubleshooting/development-server-connection/)
 
 ## Phase 4A crop recommendation
 
@@ -117,11 +119,46 @@ The device checklist still includes camera capture, permission denial, changing 
 6. With Expo Go already open and Metro still running, stop FastAPI briefly and analyze a valid leaf image. Expect a network error or timeout. Restart FastAPI, resubmit, and try cancelling an active analysis if it takes long enough.
 7. Switch between English, Telugu and Hindi in Profile. Return to Scan to check the instructions, buttons, labels and result. Check Android Back in the picker, and switch tabs during analysis to confirm that returning to Scan gives a usable state.
 
+## Phase 4C mobile weather and farming advisory
+
+Open **Local weather** from Home or **Weather advisory** under Crops. Search by village, town, or city and tap a result to review it. The search waits 450 ms after typing and shows region and country when available. Entries with the same place name, region, and country include coordinates to help distinguish them. **Confirm Location** saves the preview. Use the search field or **Change location** to correct either kind of preview.
+
+**Find my approximate location** asks for foreground permission. The app stops its position request after the first fix, after 12 seconds, or when you leave the screen. It rounds the fix to 0.001° and sends it through FastAPI to the existing OpenStreetMap Nominatim lookup before confirmation. The preview shows the best available place and address components, with an **Approximate location** label. If the lookup fails or returns no place name, the app offers the approximate coordinates and manual search. Confirmation is required before updating the saved location or requesting its forecast. The app keeps the confirmed location and its last successful forecast in AsyncStorage. **Clear saved location and weather** removes both. [Nominatim reverse lookup documentation](https://nominatim.org/release-docs/latest/api/Reverse/)
+
+Home and the full Weather screen share one state provider. A new location selection requests its forecast once. On reopening, a saved forecast appears immediately with a **Saved on this device** label. Use **Refresh weather** to request an update. The app distinguishes a response from the provider, the server cache, and older data. Look at the data timestamp and last successful update before using a saved forecast. Current conditions are weather-model estimates, and the daily cards are forecasts. Temperature, humidity, precipitation, and wind use the backend unit metadata when available. Hourly rain chance appears when the response has a value for the displayed hour.
+
+### FastAPI contracts
+
+| Endpoint | Request | Response |
+| --- | --- | --- |
+| `GET /weather/geocode` | `q` with 2–100 characters | `results` with up to five places and their coordinates, region, country, and provider metadata |
+| `GET /weather` | Latitude `−90` to `90`, longitude `−180` to `180` | `current`, `hourly`, `daily`, `units`, `timezone`, `updated_at`, `source`, and `cache` (`live`, `fresh`, or `stale`) |
+| `POST /weather-advisory` | Coordinates and optional location label, crop, growth stage, soil moisture (`0–100%`), and pH (`0–14`) | Location, the associated forecast, and `advisory` with alerts, tips, broad stress counts, and soil context |
+| `GET /weather/reverse-geocode` | Latitude and longitude | Best available `name`, available village, town, locality, city, district, state and country, source and `lookup_status`. When a name is unavailable, the response still returns coordinates. |
+
+Only FastAPI contacts upstream providers. A failed API transport can indicate a device connectivity problem or an unreachable backend. FastAPI `502` means the upstream weather service was unavailable to the server. That status can also include upstream throttling, so the mobile app cannot identify the precise cause from the status alone. FastAPI `429` and other responses with `Retry-After` delay manual requests across search, forecast, and advice. When the laptop and phone can reach each other over the LAN, crop recommendation and disease detection can run without external internet. Fetching new weather requires the laptop to reach the provider.
+
+### Physical Android verification
+
+Phase 4C was confirmed on a physical Android phone in Expo Go. The device check confirmed forecast loading and the Home weather summary, GPS place preview and confirmation, manual location correction, and farming advisory submission and results. Crop recommendation and leaf detection continued working during the regression check.
+
+### Advisory and Android checklist
+
+After confirming a location, open **Farming advisory**. The optional crop and growth-stage selectors provide context. Choose **Enter another crop** for a crop outside the list. Enter soil moisture or pH if you have a measurement. Soil moisture can change the irrigation guidance, and soil pH provides context. **Get farming advice** sends a JSON request to `POST /weather-advisory`, which uses the confirmed coordinates and the same forecast service as the Weather tab. The app shows loading, success and connection or data errors. A successful result shows the backend's weather alerts, field recommendations, stress counts and any entered soil details. The result identifies server-provided text as English only. Navigation, selectors and statuses use the selected app language. Use the advice alongside a field check and local agricultural expertise. The Telugu and Hindi agricultural wording warrants fluent-speaker review. [Weather-rule reference](../documentation/WEATHER_ADVISORY_RULES.md)
+
+1. With FastAPI and Metro running, open Weather from Home and from Crops. Search for a village, town, or city. Tap a result, review the place, and back out before confirming. Check that Home still shows the previous state. Repeat, confirm the result and verify the new Home summary.
+2. Verify the current estimate, daily forecast, units, timestamps, and **Refresh weather**. Open **Farming advisory** and submit with optional fields blank, then with a crop, growth stage and measured soil moisture. Check loading and the result cards. Enter an out-of-range number and check that the form blocks it.
+3. Try **Find my approximate location**. Check that the preview names the nearby village, town or broader area when available and marks it approximate. Correct the preview with manual search, then confirm. Deny foreground permission or turn off location services and verify manual search. With FastAPI stopped, use GPS to check the coordinate fallback and confirm that an unconfirmed preview leaves saved weather intact.
+4. Reopen Expo Go and verify that the saved location and forecast restore with the device-cache label. Leave Metro running, briefly stop FastAPI, then refresh and submit an advisory. Verify both errors and the saved forecast. Restart FastAPI and repeat both actions to check recovery. Try clearing the saved location and weather.
+5. Repeat the display checks in English, Telugu, and Hindi. Verify that advisory messages are labeled English. Confirm that crop recommendation and disease detection still work, and check Android Back from Weather.
+
+For a demo, the laptop's local check used the public search term **Vijayawada**. It returned matching places and seven days of forecast data. An advisory for the selected result reused that forecast's timestamp from the FastAPI cache. Choose this or any intended location during the phone test.
+
 ## Android smoke test
 
 1. Open Home, Crops, Scan, Assistant and Profile. Verify that Crop Recommendation opens its form directly. Use Fertilizer Advisory, Historical Crop Yield and the records shortcuts from Home and confirm that each highlights the related entry on its destination tab.
 2. Use the language button in the Home header or Radio choices in Profile to switch among English, Telugu and Hindi. Read the tab labels, headings, buttons and statuses in each language. Fully close the project and reopen it to check that the last language is restored. Repeat the check with a larger Android system font.
-3. On Assistant, pick a suggested question, edit the draft and hide the keyboard with Android Back. Sending is disabled. For camera and gallery checks, follow the Phase 4B checklist. Weather and prediction records should show their pending states.
+3. On Assistant, pick a suggested question, edit the draft and hide the keyboard with Android Back. Sending is disabled. Follow the Phase 4B and Phase 4C checklists for Scan and Weather. Prediction records should show their pending states.
 4. From Home, visit Crops and then Scan. Press Android Back to return to Crops and then Home.
 
 Language preferences use AsyncStorage with English as the default and fallback. Telugu and Hindi are draft interface translations awaiting fluent-speaker review, including the new connection and retry copy, the distinction between network and server errors, and existing agricultural terms. Assistant responses are outside this translation scope.
@@ -174,6 +211,8 @@ The versions in this chain are retained for Phase 3B. Any remediation should be 
 | `src/app/scan.tsx`, `src/features/disease-detection/` | Capture and selection, validation, analysis state, and result display |
 | `src/api/disease-detection.ts`, `src/i18n/disease-names.ts` | Disease upload contract and class display labels |
 | `tests/disease-detection.test.mjs` | Image validation, multipart, timeout, cancellation, HTTP errors, and localization tests |
+| `src/app/weather.tsx`, `src/features/weather/` | Location selection, shared weather and device cache state, forecasts, and advisory form |
+| `src/api/weather.ts`, `tests/weather.test.mjs` | Weather endpoint contracts, validation, and mocked regression tests |
 | `assets/images/rice-terraces.jpg` | Bundled welcome image |
 | `LICENSE`, `README.md` | Expo template license and mobile setup guide |
 

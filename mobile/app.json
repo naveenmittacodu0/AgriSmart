@@ -15,6 +15,14 @@
           "cameraPermission": "Allow AgriSmart to photograph a leaf for analysis.",
           "microphonePermission": false
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow AgriSmart to find an approximate weather location when you ask.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false
+        }
       ]
     ]
   }
