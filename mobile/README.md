@@ -78,7 +78,7 @@ Open **Crop recommendation** from Home or Crops. The form sends seven JSON numbe
    The existing artifact returned rice `93.5%`, jute `6.5%`, and watermelon `0%` for those exact values.
 3. Enter pH `15` or clear a required field and submit. Check that the form marks the field and keeps the other values. Restore pH `6.5` and submit again.
 4. With Metro still running, stop FastAPI briefly and submit the valid values. Expect a network error or timeout. Restart FastAPI and submit again to confirm recovery.
-5. In Profile, switch to Telugu and Hindi. Check field labels, validation messages, crop labels and confidence text. The new Telugu and Hindi agricultural wording and crop names warrant fluent-speaker review. For Telugu, jute and moth beans use English display names pending review. Unknown crop IDs use the API value as their display fallback.
+5. In Profile, switch to Telugu and Hindi. Check field labels, validation messages, crop labels and confidence text. The Telugu and Hindi agricultural wording and crop names warrant fluent-speaker review. Unknown crop IDs use the API value as their display fallback.
 
 ## Phase 4B leaf scan
 
@@ -154,9 +154,15 @@ After confirming a location, open **Farming advisory**. The optional crop and gr
 
 For a demo, the laptop's local check used the public search term **Vijayawada**. It returned matching places and seven days of forecast data. An advisory for the selected result reused that forecast's timestamp from the FastAPI cache. Choose this or any intended location during the phone test.
 
+## Phase 4D soil, fertilizer and irrigation
+
+Open **Soil analysis** or **Fertilizer advisory** from Home or Crops to enter one set of lab readings. The form requires explicit confirmation that all three nutrients use kg/ha. Review the readings, pH guidance and the limits of the API's illustrative nutrient screening. Open **Irrigation advisory** to enter measured root-zone soil moisture and seven days of recorded rainfall. Current temperature and humidity can be entered manually or reviewed and copied from fresh weather for your confirmed location. The server's preliminary irrigation result and supporting inputs appear together. Server guidance is labeled English-only. [Phase 4D report and Android checklist](../documentation/PHASE_4D_REPORT.md)
+
+The user confirmed that Phase 4D passed physical Android testing in Expo Go on December 31, 2026. The report records the scope and limitations of that confirmation. [Verification record](../documentation/PHASE_4D_REPORT.md#verification)
+
 ## Android smoke test
 
-1. Open Home, Crops, Scan, Assistant and Profile. Verify that Crop Recommendation opens its form directly. Use Fertilizer Advisory, Historical Crop Yield and the records shortcuts from Home and confirm that each highlights the related entry on its destination tab.
+1. Open Home, Crops, Scan, Assistant and Profile. Verify that Crop Recommendation, Soil, Fertilizer and Irrigation open their forms directly. Use Historical Crop Yield and the records shortcuts from Home and confirm that each highlights the related entry on its destination tab.
 2. Use the language button in the Home header or Radio choices in Profile to switch among English, Telugu and Hindi. Read the tab labels, headings, buttons and statuses in each language. Fully close the project and reopen it to check that the last language is restored. Repeat the check with a larger Android system font.
 3. On Assistant, pick a suggested question, edit the draft and hide the keyboard with Android Back. Sending is disabled. Follow the Phase 4B and Phase 4C checklists for Scan and Weather. Prediction records should show their pending states.
 4. From Home, visit Crops and then Scan. Press Android Back to return to Crops and then Home.

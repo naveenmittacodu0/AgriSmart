@@ -61,6 +61,8 @@ function LocalizedTabs() {
       ))}
       <Tabs.Screen name="crop-recommendation" options={{ href: null, title: t('cropRecommendation') }} />
       <Tabs.Screen name="weather" options={{ href: null, title: t('weatherAdvisory') }} />
+      <Tabs.Screen name="soil-advisory" options={{ href: null, title: t('fieldSoilTitle') }} />
+      <Tabs.Screen name="irrigation-advisory" options={{ href: null, title: t('irrigation') }} />
     </Tabs>
   );
 }

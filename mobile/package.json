@@ -29,7 +29,7 @@
   },
   "scripts": {
     "start": "expo start --go --lan",
-    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/api.test.mjs tests/crop-recommendation.test.mjs tests/disease-detection.test.mjs tests/weather.test.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint"
   },
