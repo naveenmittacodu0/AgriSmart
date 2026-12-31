@@ -1,16 +1,22 @@
 import { useFocusEffect } from 'expo-router';
+import * as Speech from 'expo-speech';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ComponentRef } from 'react';
-import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { assistantDraftLimit, buildAssistantRequest } from '@/api/assistant';
+import type { AnswerLanguage } from '@/api/assistant';
 import { Screen } from '@/components/screen';
 import { StatusCard } from '@/components/status-card';
 import { ActionButton, IconTile, PageHeading, SectionTitle } from '@/components/ui';
 import { apiConfiguration } from '@/config/api';
 import { colors, radius, space, surface, type } from '@/constants/theme';
 import { createConversation } from '@/features/assistant/conversation';
+import type { Turn } from '@/features/assistant/conversation';
+import { spokenAnswer } from '@/features/assistant/markdown';
 import { AssistantMessage } from '@/features/assistant/message';
+import { createSpeech } from '@/features/assistant/speech';
+import { nativeVoice, useVoiceControls, VoiceControls } from '@/features/assistant/voice-controls';
 import { useLanguage } from '@/i18n/language';
 
 const suggestions = ['suggestionSoil', 'suggestionLeaf', 'suggestionWater'] as const;
@@ -22,14 +28,55 @@ export default function AssistantScreen() {
   const [draft, setDraft] = useState('');
   const [focused, setFocused] = useState(false);
   const [clock, setClock] = useState(0);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [speech] = useState(() => createSpeech(Speech));
+  const playback = useSyncExternalStore(speech.subscribe, speech.getSnapshot, speech.getSnapshot);
+  const voiceControls = useVoiceControls(speech.stop);
+  const { recording, stopPreview } = voiceControls;
+  const { phase } = useSyncExternalStore(recording.subscribe, recording.getSnapshot, recording.getSnapshot);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const screenActive = useRef(false);
+  const lastAnswered = useRef(0);
   const draftCheck = buildAssistantRequest(draft, language);
   const inputError = draft && draftCheck.error;
   const configured = apiConfiguration.status === 'configured';
   const loading = turns.at(-1)?.state === 'pending';
   const waiting = retryAt > clock;
+  const captureInProgress = phase === 'starting' || phase === 'recording' || phase === 'finishing';
 
-  useFocusEffect(useCallback(() => () => conversation.cancel(), [conversation]));
+  const resetAudio = useCallback(() => {
+    if (!nativeVoice) return;
+    stopPreview();
+    void speech.stop().catch(() => {});
+    void recording.clear();
+  }, [recording, speech, stopPreview]);
+
+  useFocusEffect(useCallback(() => {
+    screenActive.current = true;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background') resetAudio();
+    });
+    return () => {
+      screenActive.current = false;
+      subscription.remove();
+      resetAudio();
+      conversation.cancel();
+    };
+  }, [conversation, resetAudio]));
+
+  const playAnswer = useCallback((turn: Extract<Turn, { state: 'answered' }>) => {
+    const current = recording.getSnapshot().phase;
+    if (!screenActive.current || current === 'starting' || current === 'recording' || current === 'finishing') return;
+    stopPreview();
+    void speech.start(turn.id, spokenAnswer(turn.response.answer), turn.language);
+  }, [recording, speech, stopPreview]);
+
+  useEffect(() => {
+    const latest = turns.at(-1);
+    if (latest?.state !== 'answered' || latest.id <= lastAnswered.current) return;
+    lastAnswered.current = latest.id;
+    if (nativeVoice && autoPlay && AppState.currentState === 'active') playAnswer(latest);
+  }, [autoPlay, playAnswer, turns]);
 
   useEffect(() => {
     if (!waiting) return;
@@ -50,6 +97,7 @@ export default function AssistantScreen() {
   }
 
   function clear() {
+    resetAudio();
     conversation.clear();
     setDraft('');
     Keyboard.dismiss();
@@ -69,6 +117,16 @@ export default function AssistantScreen() {
         <Text style={styles.note}>{t('assistantSingleQuestion')}</Text>
         {turns.length ? turns.map((turn, index) => (
           <AssistantMessage key={turn.id} turn={turn} waiting={waiting} cancel={conversation.cancel}
+            playback={nativeVoice && turn.state === 'answered' ? {
+              active: playback.id === turn.id && playback.status === 'playing',
+              disabled: captureInProgress, replay: playback.lastPlayedId === turn.id,
+              error: playback.id === turn.id && (playback.status === 'noVoice' || playback.status === 'error')
+                ? playback.status : null,
+              toggle: () => {
+                if (playback.id === turn.id && playback.status === 'playing') void speech.stop().catch(() => {});
+                else playAnswer(turn);
+              },
+            } : undefined}
             retry={index === turns.length - 1 ? () => { void conversation.retry(); } : undefined} />
         )) : (
           <View style={styles.empty}>
@@ -126,6 +184,9 @@ export default function AssistantScreen() {
             disabled={!configured || !ready || !!draftCheck.error || loading || waiting} onPress={submit} />
         </View>
       </View>
+      {nativeVoice && <VoiceControls {...voiceControls} language={language} available={configured && ready}
+        canSend={configured && ready && !loading && !waiting} autoPlay={autoPlay} setAutoPlay={setAutoPlay}
+        sendQuestion={(question: string, recordedLanguage: AnswerLanguage) => conversation.ask(question, recordedLanguage)} />}
     </Screen>
   );
 }

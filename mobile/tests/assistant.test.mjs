@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { assistantTechnologies } from '../src/api/assistant-technologies.ts';
 import { en } from '../src/i18n/en.ts';
 import { hi } from '../src/i18n/hi.ts';
 import { te } from '../src/i18n/te.ts';
@@ -26,6 +27,7 @@ test('posts only the current question and language preference through the FastAP
     fetch.mock.mockImplementation(async () => Response.json(localizedReply));
     const { input } = buildAssistantRequest(`  ${draft}  `, language);
     assert.deepEqual(await askAssistant(input), localizedReply);
+    assert.deepEqual(assistantTechnologies.getSnapshot().answers, { model: localizedReply.model, provider: 'Groq' });
     const [url, options] = fetch.mock.calls[index].arguments;
     assert.equal(url, `${baseUrl}/assistant`);
     assert.equal(options.method, 'POST');

@@ -13,7 +13,7 @@
         "expo-image-picker",
         {
           "cameraPermission": "Allow AgriSmart to photograph a leaf for analysis.",
-          "microphonePermission": false
+          "microphonePermission": "Allow AgriSmart to record a voice question when you tap the microphone."
         }
       ],
       [
@@ -22,6 +22,14 @@
           "locationWhenInUsePermission": "Allow AgriSmart to find an approximate weather location when you ask.",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow AgriSmart to record a voice question when you tap the microphone.",
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
         }
       ]
     ]

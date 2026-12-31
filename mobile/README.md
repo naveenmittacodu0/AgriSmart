@@ -164,7 +164,7 @@ The user confirmed that Phase 4D passed physical Android testing in Expo Go on D
 
 Open **Assistant**, type a farming question or choose a suggestion, and press **Send**. The app sends the question and preferred answer language to FastAPI, which requests a reply from Groq. Earlier exchanges are visible in the current app session as a transcript. **New conversation** clears the transcript, **Cancel request** stops the app waiting, **Retry question** resends the latest failed or cancelled question on demand, and **Copy response** copies the displayed answer.
 
-Replies are branded **AgriSmart AI Assistant**. The technical line shows the model reported by FastAPI and GroqCloud. The answer supports headings, bold, lists and HTTPS links. Tables appear as stacked fields, and copied text preserves the structure and safe link destinations. [Refinement report and final Android checks](../documentation/PHASE_4E_REFINEMENT.md)
+Replies are branded **AgriSmart AI Assistant**. Find models and providers in **Profile → About AgriSmart → AI Technologies**. The answer supports headings, bold, lists and HTTPS links. Tables appear as stacked fields, and copied text preserves the structure and safe link destinations. [Assistant verification report](../documentation/PHASE_4F_REPORT.md)
 
 For local Groq replies, set the key in the ignored `backend/.env` file. Start or restart Uvicorn with `--env-file backend/.env` from the repository root. Use the Wi-Fi address configured in `mobile/.env` as `$backendIp` and start Metro with the LAN command above.
 
@@ -173,6 +173,14 @@ For local Groq replies, set the key in the ignored `backend/.env` file. Start or
 ```
 
 Use the Phase 4E checklist for the Expo Go test and review the known limits before relying on generated guidance. [Phase 4E report and Android checklist](../documentation/PHASE_4E_REPORT.md)
+
+## Phase 4F voice questions
+
+On Android or iOS, open **Assistant** and choose **Record a question**. Stop and preview the recording, then choose **Transcribe recording** to send it to GroqCloud. Review and edit the recognized text before choosing **Confirm and send question**. Select English, Telugu, or Hindi in Profile before recording. The recording retains that language through transcription and answer generation. Text questions remain available in the same tab.
+
+Select **Listen to answer** beneath a reply to use your device’s text-to-speech engine. Install a voice for the answer’s language in the system text-to-speech settings if prompted. **Automatically read new answers** starts off and applies for the current app session.
+
+Use the SDK 58 build of Expo Go. Install the current mobile dependencies with `npm ci` and update the existing Python 3.12 backend environment with `python -m pip install -r backend/requirements.txt` using that environment’s Python. In the ignored `backend/.env`, use the existing Free-tier Groq key and `GROQ_MODEL=openai/gpt-oss-120b`. The default `GROQ_TRANSCRIPTION_MODEL` is `whisper-large-v3-turbo`. Start the FastAPI and Metro LAN services using the existing commands. [Phase 4F report and device checklist](../documentation/PHASE_4F_REPORT.md)
 
 ## Android smoke test
 

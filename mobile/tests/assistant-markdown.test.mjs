@@ -6,6 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
+import { assistantTechnologies } from '../src/api/assistant-technologies.ts';
 import * as theme from '../src/constants/theme.ts';
 import * as markdown from '../src/features/assistant/markdown.ts';
 import { en } from '../src/i18n/en.ts';
@@ -63,8 +64,16 @@ test('stacks table fields without losing headers, empty cells or a following war
     'Crop | Notes\n--- | ---\nMissing columns\n\nKeep this warning.');
 });
 
-function renderMessage(answer, translations = en) {
+function loadComponent(path, mocks) {
   const require = createRequire(import.meta.url);
+  const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
+  const exports = {};
+  new Function('exports', 'require', outputText)(exports, (id) => mocks[id] ?? require(id));
+  return exports;
+}
+
+function renderMessage(answer, translations = en) {
   const clicks = {};
   const opened = [];
   const clipboard = [];
@@ -93,16 +102,8 @@ function renderMessage(answer, translations = en) {
     '@/i18n/language': { useLanguage: () => ({ t: (key) => translations[key] }) },
     './markdown': markdown,
   };
-  function load(file) {
-    const source = readFileSync(new URL('../src/features/assistant/' + file, import.meta.url), 'utf8');
-    const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
-    const exports = {};
-    // Render the actual native component with inert DOM equivalents for RN primitives.
-    new Function('exports', 'require', outputText)(exports, (id) => mocks[id] ?? require(id));
-    return exports;
-  }
-  mocks['./answer-content'] = load('answer-content.tsx');
-  const { AssistantMessage } = load('message.tsx');
+  mocks['./answer-content'] = loadComponent('../src/features/assistant/answer-content.tsx', mocks);
+  const { AssistantMessage } = loadComponent('../src/features/assistant/message.tsx', mocks);
   const response = { success: true, answer, model: 'openai/gpt-oss-120b', provider: 'Groq' };
   const html = renderToStaticMarkup(createElement(AssistantMessage, {
     turn: { id: 1, state: 'answered', question: 'Check the field', response }, cancel: () => {}, waiting: false,
@@ -110,14 +111,13 @@ function renderMessage(answer, translations = en) {
   return { html, clicks, clipboard, opened };
 }
 
-test('renders actual native message components with localized model attribution and no executable markup', () => {
+test('renders branded native answers with formatting and links and keeps provider attribution out of the bubble', () => {
   const answer = '## ముఖ్యమైనది\n\n**तुरंत.** [Unsafe](javascript:alert(1)) [Extension](https://example.org/soil)'
     + '\n\n<script>alert(5)</script>\n| Check | Important |\n| --- | --- |\n| Soil | Keep the warning |';
   for (const translations of [en, te, hi]) {
     const { html, clicks, opened } = renderMessage(answer, translations);
     assert.match(html, /AgriSmart AI Assistant/);
-    assert.match(html, /GPT-OSS 120B.*GroqCloud/);
-    assert.ok(html.includes(translations.assistantModel));
+    assert.doesNotMatch(html, /gpt-oss|groq|whisper/i);
     assert.ok(html.includes('<h2><span>ముఖ్యమైనది'));
     assert.ok(html.includes('<strong>तुरंत।</strong>') || html.includes('<strong>तुरंत.</strong>'));
     assert.ok(html.includes('Keep the warning'));
@@ -125,6 +125,46 @@ test('renders actual native message components with localized model attribution 
     assert.equal((html.match(/role="link"/g) ?? []).length, 1);
     clicks.link();
     assert.deepEqual(opened, ['https://example.org/soil']);
+  }
+});
+
+test('shows demo and latest reported technologies under localized Profile About', () => {
+  const container = ({ children }) => createElement('div', null, children);
+  function renderProfile(dictionary) {
+    const { default: Profile } = loadComponent('../src/app/profile.tsx', {
+      'expo-constants': { default: {} },
+      'expo-router': { useLocalSearchParams: () => ({}) },
+      'react-native': { View: container, Text: container, StyleSheet: { create: (styles) => styles } },
+      '@/api/assistant-technologies': { assistantTechnologies },
+      '@/components/backend-connection': { BackendConnection: () => null },
+      '@/components/icon': {},
+      '@/components/screen': { Screen: container },
+      '@/components/status-card': {},
+      '@/components/ui': {
+        PageHeading: () => null,
+        SectionTitle: ({ children }) => createElement('h2', null, children),
+        FeatureRow: ({ title, description, status }) => createElement('div', null, title, ' ', description, ' ', status),
+      },
+      '@/constants/theme': theme,
+      '@/i18n/language': { languageOptions: [], useLanguage: () => ({ t: (key) => dictionary[key] }) },
+    });
+    return renderToStaticMarkup(createElement(Profile));
+  }
+  const defaults = renderProfile(en);
+  assert.match(defaults, /openai\/gpt-oss-120b · GroqCloud/);
+  assert.match(defaults, /whisper-large-v3-turbo · GroqCloud/);
+  assert.ok(defaults.includes(en.aiDemoSetup));
+
+  assistantTechnologies.report('answers', { model: 'openai/gpt-oss-20b', provider: 'Groq' });
+  assistantTechnologies.report('transcription', { model: 'whisper-large-v3', provider: 'Groq' });
+  for (const dictionary of [en, te, hi]) {
+    const html = renderProfile(dictionary);
+    assert.ok(html.indexOf(dictionary.about) < html.indexOf(dictionary.aiTechnologies));
+    assert.ok(html.includes(dictionary.aiReported));
+    assert.ok(html.includes(dictionary.aiDeviceSpeech));
+    assert.match(html, /openai\/gpt-oss-20b · GroqCloud/);
+    assert.match(html, /whisper-large-v3 · GroqCloud/);
+    assert.doesNotMatch(html, /gpt-oss-120b|whisper-large-v3-turbo/);
   }
 });
 

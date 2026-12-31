@@ -3,7 +3,6 @@ import { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { assistantErrorMessage } from '@/api/assistant';
-import type { AssistantResponse } from '@/api/assistant';
 import { StatusCard } from '@/components/status-card';
 import { ActionButton } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
@@ -13,12 +12,11 @@ import type { Turn } from './conversation';
 import { AnswerContent } from './answer-content';
 import { parseAnswerMarkdown, plainAnswer } from './markdown';
 
-function AssistantAnswer({ response }: { response: AssistantResponse }) {
+function AssistantAnswer({ answer }: { answer: string }) {
   const { t } = useLanguage();
   const [copyState, setCopyState] = useState<'copied' | 'failed' | null>(null);
   const [linkError, setLinkError] = useState(false);
-  const blocks = useMemo(() => parseAnswerMarkdown(response.answer), [response.answer]);
-  const model = response.model === 'openai/gpt-oss-120b' ? 'GPT-OSS 120B' : response.model;
+  const blocks = useMemo(() => parseAnswerMarkdown(answer), [answer]);
 
   async function copyAnswer() {
     try {
@@ -32,7 +30,6 @@ function AssistantAnswer({ response }: { response: AssistantResponse }) {
     <View style={[styles.bubble, styles.answer]}>
       <Text style={styles.label}>{t('assistantTitle')}</Text>
       <AnswerContent blocks={blocks} onLinkError={() => setLinkError(true)} />
-      <Text style={styles.note}>{t('assistantModel')} · {model} · GroqCloud</Text>
       <View style={styles.actions}>
         <ActionButton label={t('assistantCopy')} onPress={() => { void copyAnswer(); }} />
       </View>
@@ -44,8 +41,9 @@ function AssistantAnswer({ response }: { response: AssistantResponse }) {
   );
 }
 
-export function AssistantMessage({ turn, retry, cancel, waiting }: {
+export function AssistantMessage({ turn, retry, cancel, waiting, playback }: {
   turn: Turn; retry?: () => void; cancel: () => void; waiting: boolean;
+  playback?: { active: boolean; disabled: boolean; replay: boolean; error: 'noVoice' | 'error' | null; toggle: () => void };
 }) {
   const { t } = useLanguage();
   const issue = turn.state === 'failed' ? assistantErrorMessage(turn.failure) : null;
@@ -56,7 +54,15 @@ export function AssistantMessage({ turn, retry, cancel, waiting }: {
         <Text style={styles.label}>{t('assistantYou')}</Text>
         <Text selectable style={styles.body}>{turn.question}</Text>
       </View>
-      {turn.state === 'answered' && <AssistantAnswer response={turn.response} />}
+      {turn.state === 'answered' && <AssistantAnswer answer={turn.response.answer} />}
+      {turn.state === 'answered' && playback && <View style={styles.actions}>
+        <ActionButton icon={playback.active ? 'stop' : 'speaker'} disabled={playback.disabled}
+          label={t(playback.active ? 'voiceSpeechStop' : playback.replay ? 'voiceReplay' : 'voiceListen')}
+          onPress={playback.toggle} />
+        {playback.error && <Text accessibilityLiveRegion="polite" style={styles.note}>
+          {t(playback.error === 'noVoice' ? 'voiceNoDeviceVoice' : 'voiceSpeechFailed')}
+        </Text>}
+      </View>}
       {turn.state === 'pending' && <>
         <StatusCard icon="assistant" tone="loading" title={t('assistantThinking')} />
         <View style={styles.actions}><ActionButton label={t('assistantCancel')} onPress={cancel} /></View>
