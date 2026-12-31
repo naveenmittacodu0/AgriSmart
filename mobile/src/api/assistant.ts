@@ -2,6 +2,7 @@ import { ApiError, createApiClient } from './client.ts';
 import type { ApiFailure, RequestOptions } from './client.ts';
 import { apiErrorMessage } from './error-message.ts';
 import type { TranslationKey } from '../i18n/en';
+import { assistantTechnologies } from './assistant-technologies.ts';
 
 const answerLanguages = { en: 'English', te: 'Telugu', hi: 'Hindi' } as const;
 export type AnswerLanguage = keyof typeof answerLanguages;
@@ -41,7 +42,10 @@ export function askAssistant(input: AssistantRequest, options: RequestOptions = 
   if (length > maximumQuestionLength || Array.from(input.question.trim()).length < 3) {
     return Promise.reject(new ApiError({ kind: 'http', status: 422, detailKind: 'validation', retryAfterMs: null }));
   }
-  return api.postJson('/assistant', input, isAssistantResponse, { timeoutMs: assistantTimeoutMs, ...options });
+  return api.postJson('/assistant', input, isAssistantResponse, { timeoutMs: assistantTimeoutMs, ...options }).then((response) => {
+    assistantTechnologies.report('answers', response);
+    return response;
+  });
 }
 
 export function assistantErrorMessage(failure: ApiFailure): TranslationKey | null {

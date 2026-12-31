@@ -1,7 +1,9 @@
 import Constants from 'expo-constants';
 import { useLocalSearchParams } from 'expo-router';
+import { useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { assistantTechnologies } from '@/api/assistant-technologies';
 import { BackendConnection } from '@/components/backend-connection';
 import { AppIcon } from '@/components/icon';
 import { Screen } from '@/components/screen';
@@ -13,6 +15,9 @@ import { languageOptions, useLanguage } from '@/i18n/language';
 export default function ProfileScreen() {
   const { t, language, ready, error, selectLanguage } = useLanguage();
   const { section } = useLocalSearchParams<{ section?: string }>();
+  const { answers, transcription } = useSyncExternalStore(
+    assistantTechnologies.subscribe, assistantTechnologies.getSnapshot, assistantTechnologies.getSnapshot,
+  );
   const version = Constants.expoConfig?.version;
   const showRecordsFirst = section === 'history' || section === 'reports';
 
@@ -66,6 +71,12 @@ export default function ProfileScreen() {
         <SectionTitle>{t('about')}</SectionTitle>
         <FeatureRow title="AgriSmart" description={t('aboutDescription')} icon="info"
           status={version ? `${t('version')} ${version}` : undefined} />
+        <SectionTitle>{t('aiTechnologies')}</SectionTitle>
+        <FeatureRow title={t('aiAnswers')} description={`${answers?.model ?? 'openai/gpt-oss-120b'} · GroqCloud`}
+          status={t(answers ? 'aiReported' : 'aiDemoSetup')} icon="assistant" />
+        <FeatureRow title={t('aiTranscription')} description={`${transcription?.model ?? 'whisper-large-v3-turbo'} · GroqCloud`}
+          status={t(transcription ? 'aiReported' : 'aiDemoSetup')} icon="microphone" />
+        <FeatureRow title={t('aiPlayback')} description={t('aiDeviceSpeech')} icon="speaker" />
       </View>
     </Screen>
   );

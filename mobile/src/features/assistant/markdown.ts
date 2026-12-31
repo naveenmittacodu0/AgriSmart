@@ -120,19 +120,28 @@ export function parseAnswerMarkdown(source: string): AnswerBlock[] {
   return blocks;
 }
 
-function plainInline(content: AnswerInline[]) {
+function plainInline(content: AnswerInline[], includeLinks: boolean) {
   return content.map((part, index) => {
-    const endOfLink = part.href && content[index + 1]?.href !== part.href;
+    const endOfLink = includeLinks && part.href && content[index + 1]?.href !== part.href;
     return part.text + (endOfLink ? ' (' + part.href + ')' : '');
   }).join('');
 }
 
-export function plainAnswer(blocks: AnswerBlock[]) {
+export function plainAnswer(blocks: AnswerBlock[], includeLinks = true) {
   return blocks.map((block) => {
     if (block.kind === 'tableRow') {
-      return block.cells.map(({ label, content }) => [plainInline(label), plainInline(content)].filter(Boolean).join(': ')).join('\n');
+      return block.cells.map(({ label, content }) =>
+        [plainInline(label, includeLinks), plainInline(content, includeLinks)].filter(Boolean).join(': ')).join('\n');
     }
-    const prefix = block.kind === 'item' ? block.marker + ' ' : '';
-    return prefix + plainInline(block.content);
+    const prefix = block.kind === 'item' && (includeLinks || block.marker !== '•') ? block.marker + ' ' : '';
+    return prefix + plainInline(block.content, includeLinks);
   }).join('\n\n');
+}
+
+export function spokenAnswer(source: string) {
+  return plainAnswer(parseAnswerMarkdown(source), false)
+    .replace(/^\s*```[^\n]*$|^\s*>[ \t]?/gm, '')
+    .replace(/`([^`\n]+)`|(?<!\w)\*([^*\n]+)\*|(?<!\w)_([^_\n]+)_(?!\w)/g,
+      (_marker, code, italic, underscore) => code ?? italic ?? underscore)
+    .trim();
 }

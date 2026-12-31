@@ -3,7 +3,7 @@ import type { AnswerLanguage, AssistantRequest, AssistantResponse } from '../../
 import { ApiError } from '../../api/client.ts';
 import type { ApiFailure } from '../../api/client.ts';
 
-type Exchange = { id: number; question: string; input: AssistantRequest };
+type Exchange = { id: number; question: string; input: AssistantRequest; language: AnswerLanguage };
 type Pending = Exchange & { state: 'pending' };
 export type Turn = Pending | (Exchange & { state: 'cancelled' })
   | (Exchange & { state: 'answered'; response: AssistantResponse })
@@ -68,12 +68,12 @@ export function createConversation(send = askAssistant, now = Date.now) {
       if (active || state.retryAt > now()) return null;
       const validated = buildAssistantRequest(draft, language);
       if (!validated.input) return null;
-      return request({ id: ++sequence, state: 'pending', question: draft.trim(), input: validated.input }, true);
+      return request({ id: ++sequence, state: 'pending', question: draft.trim(), input: validated.input, language }, true);
     },
     retry() {
       const last = state.turns.at(-1);
       if (active || state.retryAt > now() || !last || (last.state !== 'failed' && last.state !== 'cancelled')) return null;
-      return request({ id: last.id, state: 'pending', question: last.question, input: last.input }, false);
+      return request({ id: last.id, state: 'pending', question: last.question, input: last.input, language: last.language }, false);
     },
     cancel() {
       const turn = cancelActive();

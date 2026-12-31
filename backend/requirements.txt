@@ -8,3 +8,4 @@ Pillow==13.0.0
 scikit-learn==1.9.1
 pandas==2.2.3
 openai==3.74.1
+av==19.1.0
