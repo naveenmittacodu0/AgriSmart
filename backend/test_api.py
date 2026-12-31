@@ -112,13 +112,68 @@ class AdvisoryApiTests(unittest.TestCase):
         client.chat.completions.create.return_value.choices[0].message.content = "Check soil moisture first."
         with patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_MODEL": "test-model"}):
             with patch("services.groq_assistant.OpenAI", return_value=client) as mocked_client:
-                result = assistant(AssistantInput(question="When should I irrigate?"))
+                with TestClient(create_app()) as http_client:
+                    response = http_client.post("/assistant", json={"question": "When should I irrigate?"})
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertIs(result["success"], True)
         self.assertEqual(result["answer"], "Check soil moisture first.")
         self.assertEqual(result["model"], "test-model")
         self.assertEqual(result["provider"], "Groq")
         self.assertEqual(mocked_client.call_args.kwargs["base_url"], "https://api.groq.com/openai/v1")
         self.assertEqual(mocked_client.call_args.kwargs["max_retries"], 0)
+        request = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(request["max_completion_tokens"], 1200)
+        self.assertNotIn("reasoning_effort", request)
+        self.assertEqual([message["role"] for message in request["messages"]], ["system", "user"])
+        self.assertEqual(request["messages"][1]["content"], "When should I irrigate?")
+        self.assertIn("Do not invent citations", request["messages"][0]["content"])
         client.close.assert_called_once()
+
+    def test_assistant_surfaces_truncation_in_the_requested_language(self):
+        examples = (
+            ("English", "Keep the safety warning in the answer.", "length limit"),
+            ("Telugu", "చర్య తీసుకునే ముందు స్థానిక వ్యవసాయ నిపుణుడిని అడగండి.", "పరిమితికి"),
+            ("Hindi", "उपचार से पहले स्थानीय कृषि विशेषज्ञ से पूछें।", "सीमा"),
+        )
+        for language, partial_answer, notice in examples:
+            with self.subTest(language=language):
+                client = MagicMock()
+                completion = client.chat.completions.create.return_value
+                completion.choices[0].message.content = partial_answer
+                completion.choices[0].finish_reason = "length"
+                with (
+                    patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_MODEL": "openai/gpt-oss-120b"}),
+                    patch("services.groq_assistant.OpenAI", return_value=client),
+                    self.assertLogs("services.groq_assistant", level="WARNING") as captured,
+                ):
+                    result = assistant(AssistantInput(question=f"Please answer in {language}.\n\nCheck the field."))
+                self.assertEqual(set(result), {"success", "answer", "model", "provider"})
+                self.assertTrue(result["answer"].startswith(partial_answer + "\n\n"))
+                self.assertIn(notice, result["answer"])
+                self.assertIn("category=completion_length", captured.output[0])
+                self.assertEqual(client.chat.completions.create.call_args.kwargs["reasoning_effort"], "low")
+
+    def test_assistant_uses_localized_safe_reply_for_common_prescriptions_and_mixed_script(self):
+        cases = (
+            ("English", "Apply 3 kg now.", "your soil test", True),
+            ("Telugu", "ముందుగా మట్టిని చూడండి। মুক্ত", "మీ పంట ఏమిటి?", True),
+            ("Hindi", "पौधों पर २ मिलीलीटर छिड़कें।", "आपकी फसल", True),
+            ("Hindi", "मिट्टी की नमी देखें। pH जाँचें। [मिट्टी](https://example.org/2kg-guide)", "pH", False),
+        )
+        for language, answer, expected, guarded in cases:
+            with self.subTest(language=language, guarded=guarded):
+                client = MagicMock()
+                completion = client.chat.completions.create.return_value
+                completion.choices[0].message.content = answer
+                completion.choices[0].finish_reason = "stop"
+                with (
+                    patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_MODEL": "openai/gpt-oss-120b"}),
+                    patch("services.groq_assistant.OpenAI", return_value=client),
+                ):
+                    result = assistant(AssistantInput(question=f"Please answer in {language}.\n\nCheck the field."))
+                self.assertIn(expected, result["answer"])
+                self.assertEqual(result["answer"] != answer, guarded)
 
     def test_assistant_provider_failure_is_safe(self):
         from fastapi import HTTPException

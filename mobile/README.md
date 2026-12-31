@@ -21,7 +21,7 @@ Connect the phone and laptop to the same local network. In Expo Go on Android, t
 
 Copy `.env.example` to `mobile/.env` and set `EXPO_PUBLIC_API_BASE_URL` to `http://<laptop-wifi-ip>:8000` for local development or to the API's HTTPS URL for a deployment. The app accepts IPv4 addresses and DNS hostnames, with an optional path prefix. `mobile/.env` is ignored by Git. Restart Metro after changing the URL. Expo bundles `EXPO_PUBLIC_` variables into the app. Keep keys such as `GROQ_API_KEY` in the backend environment.
 
-Profile checks `GET /health` when its connection card mounts. Use **Check connection again** or **Retry connection** to refresh the result. A healthy response can report `disease_model: "not_loaded"` because that model loads on its first scan. If the crop model is unavailable, the card still shows that FastAPI is reachable. Assistant replies are planned for later integration.
+Profile checks `GET /health` when its connection card mounts. Use **Check connection again** or **Retry connection** to refresh the result. A healthy response can report `disease_model: "not_loaded"` because that model loads on its first scan. If the crop model is unavailable, the card still shows that FastAPI is reachable. Assistant replies also require a valid server-side Groq key.
 
 ## Phase 3C Android connectivity test
 
@@ -160,11 +160,25 @@ Open **Soil analysis** or **Fertilizer advisory** from Home or Crops to enter on
 
 The user confirmed that Phase 4D passed physical Android testing in Expo Go on December 31, 2026. The report records the scope and limitations of that confirmation. [Verification record](../documentation/PHASE_4D_REPORT.md#verification)
 
+## Phase 4E farm assistant
+
+Open **Assistant**, type a farming question or choose a suggestion, and press **Send**. The app sends the question and preferred answer language to FastAPI, which requests a reply from Groq. Earlier exchanges are visible in the current app session as a transcript. **New conversation** clears the transcript, **Cancel request** stops the app waiting, **Retry question** resends the latest failed or cancelled question on demand, and **Copy response** copies the displayed answer.
+
+Replies are branded **AgriSmart AI Assistant**. The technical line shows the model reported by FastAPI and GroqCloud. The answer supports headings, bold, lists and HTTPS links. Tables appear as stacked fields, and copied text preserves the structure and safe link destinations. [Refinement report and final Android checks](../documentation/PHASE_4E_REFINEMENT.md)
+
+For local Groq replies, set the key in the ignored `backend/.env` file. Start or restart Uvicorn with `--env-file backend/.env` from the repository root. Use the Wi-Fi address configured in `mobile/.env` as `$backendIp` and start Metro with the LAN command above.
+
+```powershell
+.\backend\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --env-file backend/.env --host $backendIp --port 8000 --workers 1
+```
+
+Use the Phase 4E checklist for the Expo Go test and review the known limits before relying on generated guidance. [Phase 4E report and Android checklist](../documentation/PHASE_4E_REPORT.md)
+
 ## Android smoke test
 
 1. Open Home, Crops, Scan, Assistant and Profile. Verify that Crop Recommendation, Soil, Fertilizer and Irrigation open their forms directly. Use Historical Crop Yield and the records shortcuts from Home and confirm that each highlights the related entry on its destination tab.
 2. Use the language button in the Home header or Radio choices in Profile to switch among English, Telugu and Hindi. Read the tab labels, headings, buttons and statuses in each language. Fully close the project and reopen it to check that the last language is restored. Repeat the check with a larger Android system font.
-3. On Assistant, pick a suggested question, edit the draft and hide the keyboard with Android Back. Sending is disabled. Follow the Phase 4B and Phase 4C checklists for Scan and Weather. Prediction records should show their pending states.
+3. On Assistant, pick a suggested question, edit the draft and hide the keyboard with Android Back. Follow the Phase 4E checklist to verify sending and recovery, and the Phase 4B and Phase 4C checklists for Scan and Weather. Prediction records should show their pending states.
 4. From Home, visit Crops and then Scan. Press Android Back to return to Crops and then Home.
 
 Language preferences use AsyncStorage with English as the default and fallback. Telugu and Hindi are draft interface translations awaiting fluent-speaker review, including the new connection and retry copy, the distinction between network and server errors, and existing agricultural terms. Assistant responses are outside this translation scope.
@@ -219,6 +233,7 @@ The versions in this chain are retained for Phase 3B. Any remediation should be 
 | `tests/disease-detection.test.mjs` | Image validation, multipart, timeout, cancellation, HTTP errors, and localization tests |
 | `src/app/weather.tsx`, `src/features/weather/` | Location selection, shared weather and device cache state, forecasts, and advisory form |
 | `src/api/weather.ts`, `tests/weather.test.mjs` | Weather endpoint contracts, validation, and mocked regression tests |
+| `src/app/assistant.tsx`, `src/features/assistant/`, `src/api/assistant.ts`, `tests/assistant.test.mjs` | Assistant conversation, clipboard, request contract, and deterministic tests |
 | `assets/images/rice-terraces.jpg` | Bundled welcome image |
 | `LICENSE`, `README.md` | Expo template license and mobile setup guide |
 
